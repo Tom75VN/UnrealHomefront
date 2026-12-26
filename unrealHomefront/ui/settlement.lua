@@ -30,10 +30,11 @@ local mode, page = "cards", 1
 local selected   -- the settlement shown, or nil for the list
 local part = "stock"   -- of the settlement shown: its stocks and prices, "production" or "private"
 -- Who buys one resource: the businesses scroll, then the settlement itself, always seen. Above
--- them three choices and the heads: 36 + 6 + 40 - 2 + 24 = 104. What is left for the businesses:
--- 104 + 168 + 32 = 304, 8, a box of 24, 8, and the mission board at 344. While a sale is
--- being chosen: 104 + 148 + 32 = 284, 8 above it.
-local BUYER, BUYER_WIDTH, BUYER_TOP, BUYER_ROOM, BUYER_LESS = 32, INNER - 8 - Kit.SCROLL, 104, 168, 148
+-- them three choices and the heads: 36 + 8 + 40 + 24 = 108. What is left for the businesses:
+-- 108 + 168 + 32 = 308, 8, a box of 24, 8, and the mission board at 348. While a sale is
+-- being chosen: 108 + 144 + 32 = 284, 8 above it.
+local BUYER, BUYER_WIDTH, BUYER_TOP, BUYER_ROOM, BUYER_LESS = 32, INNER - 8 - Kit.SCROLL, 108, 168, 144
+local BOARD = 348
 local TRADED = { "Iron", "Wood", "Supplies" }   -- what a private business buys
 local SOLD_PUBLIC = { "Iron", "Wood", "Gold" }   -- what the public businesses buy
 local wanted = "Iron"
@@ -85,7 +86,7 @@ local function BuildRow(view, index)
   row.name = Middle(row, 40, -20, "LEFT")
   row.zone = Middle(row, 148, -20, "LEFT", Kit.GREY, SMALL)
   row.prices = {}
-  for column in ipairs(Sale.RESOURCES) do row.prices[column] = Middle(row, ColumnEnd(column) - 12, -20, "RIGHT") end
+  for column in ipairs(Sale.RESOURCES) do row.prices[column] = Middle(row, ColumnEnd(column) - 12 - Kit.OVER, -20, "RIGHT") end
   return row
 end
 
@@ -105,7 +106,7 @@ local function BuildList(view)
   local prices = list.views.prices
   Middle(prices, 52, -12, "LEFT", Kit.IVORY, SMALL):SetText(L("PRICES"))
   for index, name in ipairs(Sale.RESOURCES) do
-    Middle(prices, ColumnEnd(index), -12, "RIGHT", Kit.IVORY, SMALL):SetText(Skin.TextIcon(name) .. " " .. L(name))
+    Middle(prices, ColumnEnd(index) - Kit.OVER, -12, "RIGHT", Kit.IVORY, SMALL):SetText(Skin.TextIcon(name) .. " " .. L(name))
   end
   Kit.Line(prices, 12, -23, Kit.WIDTH - 24)
   list.cards, list.rows = {}, {}
@@ -229,12 +230,12 @@ local function BuildInstallation(view, index, icon, name, resources, kind)
   local product = Settlement.PRODUCT[kind]
   local card = Kit.View(view, 12, -(index - 1) * PUBLIC, INNER, PUBLIC)
   Kit.Stripe(card, index, 0, 0, INNER, PUBLIC)
-  Skin.Icon(card, icon, 0, -8, 32)
-  Middle(card, 40, -16, "LEFT"):SetText(L(name))
-  local x = product and 60 or 40
+  Skin.Icon(card, icon, 8, -8, 32)
+  Middle(card, 48, -16, "LEFT"):SetText(L(name))
+  local x = product and 68 or 48
   card.bar = StockBar(card, x, -32, GAUGE_END - x, product and 8)
   if product then Skin.Icon(card.bar, product, -20, 0, 16) end
-  card.below = Middle(card, 40, -62, "LEFT", Kit.GREY, SMALL)
+  card.below = Middle(card, 48, -62, "LEFT", Kit.IVORY, SMALL)
   card.sell = {}
   for row, resource in ipairs(resources) do
     -- One in the middle of the line, or two with 8 between them.
@@ -253,8 +254,8 @@ local function BuildProduction(sale)
     Middle(card, 252, -16, "RIGHT", Kit.IVORY, SMALL):SetText(string.format(L("PRODUCT_STOCK"), L(Settlement.PRODUCT[kind])))
     Skin.Icon(card, Settlement.PRODUCT[kind], 256, -8, 16)
     card.stock = StockBar(card, 276, -8, GAUGE_END - 276)
-    Work(card.bar, GAUGE_END - 60 - 8)
-    card.idle = Middle(card, 40, -40, "LEFT", Kit.ORANGE)   -- in the place of the gauge
+    Work(card.bar, GAUGE_END - 68 - 8)
+    card.idle = Middle(card, 48, -40, "LEFT", Kit.ORANGE)   -- in the place of the gauge
     -- Right after the words, whatever their length: a picture and a number each.
     card.below:SetText(L("SET_ASIDE_" .. kind))
     card.aside = {}
@@ -272,8 +273,8 @@ local function BuildProduction(sale)
   view.mint = BuildInstallation(view, 3, "Mint", "MINT", { "Gold" })
   view.mint.today = Middle(view.mint, GAUGE_END, -16, "RIGHT", Kit.IVORY, SMALL)
   -- In the place of the Gold bought today while the Mint strikes.
-  view.mint.strike = StockBar(view.mint, 40, -32, GAUGE_END - 40, 8)
-  Work(view.mint.strike, GAUGE_END - 40 - 8)
+  view.mint.strike = StockBar(view.mint, 48, -32, GAUGE_END - 48, 8)
+  Work(view.mint.strike, GAUGE_END - 48 - 8)
   return view
 end
 
@@ -286,7 +287,7 @@ local function BuildBuyer(parent, x, y, index, click)
   row.units = Middle(row, 248, middle, "RIGHT")
   row.price = Middle(row, 340 - Kit.OVER, middle, "RIGHT")
   row.gain = Middle(row, 396, middle, "RIGHT", Kit.GREEN)
-  row.yours = Middle(row, BUYER_WIDTH - 4, middle, "RIGHT", Kit.GREY)
+  row.yours = Middle(row, BUYER_WIDTH - 4, middle, "RIGHT", Kit.IVORY)
   row.yours:SetText(L("YOURS"))
   row.sell = Kit.Button(row, BUYER_WIDTH - 74, -(BUYER - 26) / 2, 70, L("SELL"), click, false, 26)
   return row
@@ -307,7 +308,7 @@ end
 -- One resource at a time, who buys it: the businesses from the best price down, then the
 -- settlement, so that the prices are compared where the player sells.
 local function BuildPrivate(sale)
-  local view = Kit.View(sale, 0, 0, BOX, 344)
+  local view = Kit.View(sale, 0, 0, BOX, BOARD)
   local wide = (INNER - 16) / 3
   view.cells, view.rows = {}, {}
   for index, name in ipairs(TRADED) do
@@ -315,7 +316,7 @@ local function BuildPrivate(sale)
       Show("private")
       wanted = name
       Window.Refresh()
-    end, wide, -HEAD - 6, 40)
+    end, wide, -HEAD - 8, 40)
     Skin.Icon(cell, name, 12, -8, 24)
     Middle(cell, 44, -13, "LEFT"):SetText(L(name))
     cell.gain = Middle(cell, wide - 8, -13, "RIGHT", Kit.GREEN)
@@ -335,14 +336,15 @@ end
 
 -- The mission board, under what the settlement buys.
 local function BuildBoard(sale)
-  local board = Kit.View(sale, 0, -344, BOX, 98)
+  local board = Kit.View(sale, 0, -BOARD, BOX, Kit.HEIGHT - BOARD - 8)
   Kit.Line(board, 12, 0, INNER)
-  Middle(board, 12, -16, "LEFT", Kit.HEADING):SetText(L("HUNT"))
+  Skin.Icon(board, "Tasks", 16, -4, 24)
+  Middle(board, 52, -16, "LEFT", Kit.HEADING):SetText(L("HUNT"))
   board.security = Middle(board, BOX - 12, -16, "RIGHT", Kit.IVORY, SMALL)
   local H = UH.Settings.hunt
-  Middle(board, 12, -34, "LEFT", Kit.IVORY):SetText(
-    string.format(L("HUNT_RULE"), H.monsters, H.crowns, UH.Settings.security.perMission))
-  board.status = Middle(board, 12, -63, "LEFT")
+  board.about = string.format(L("HUNT_RULE"), H.monsters, H.crowns, UH.Settings.security.perMission)
+  board.rule = Middle(board, 52, -34, "LEFT", Kit.IVORY)
+  board.status = Middle(board, 52, -63, "LEFT")
   board.button = Kit.Button(board, BOX - 12 - 150, -48, 150, "", function()
     if UH.Hunt.Current() then
       if UH.Hunt.GiveUp() then Window.Say(L("HUNT_LEFT")) end
@@ -421,9 +423,9 @@ local function BuildTown(view)
   end
   local sale = Kit.View(panel, 0, 0, BOX, SALE)
   town.parts = { stock = sale, production = BuildProduction(panel), private = BuildPrivate(panel) }
-  -- Tight: icons and texts stand as in a narrow panel. Where each column of numbers ends.
+  -- Tight: the texts start as in a narrow panel. Where each column of numbers ends.
   local BAR, STOCK = 126, 86
-  local USED, RESERVE, PRICE, CARRIED = 248, 300, 380, 433
+  local USED, RESERVE, PRICE, CARRIED = 248, 300, 380, 432
   Middle(sale, BAR + STOCK / 2, -HEAD - 12, "CENTER", Kit.IVORY, SMALL):SetText(L("STOCK"))
   for key, x in pairs({ PER_DAY = USED, RESERVE = RESERVE, PRICE = PRICE, CARRIED = CARRIED }) do
     Middle(sale, x, -HEAD - 12, "RIGHT", Kit.IVORY, SMALL):SetText(L(key))
@@ -434,7 +436,7 @@ local function BuildTown(view)
     local top = -HEAD - 24 - (index - 1) * ROW
     local y = top - ROW / 2   -- its middle
     Kit.Stripe(sale, index, 12, top, INNER, ROW)
-    Skin.Icon(sale, name, 12, y + 12, 24)
+    Skin.Icon(sale, name, 16, y + 12, 24)
     Middle(sale, 44, y, "LEFT"):SetText(L(name))
     local row = { price = Middle(sale, PRICE - Kit.OVER, y, "RIGHT"), carried = Middle(sale, CARRIED, y, "RIGHT"),
       sell = Kit.Button(sale, BOX - 16 - 70, y + 13, 70, L("SELL"), function() SellBest(name) end, true, 26) }
@@ -452,8 +454,9 @@ local function BuildTown(view)
   chooser = Kit.Chooser(panel, -SALE)
   -- In the place of the sale while none is being chosen: where to sell and what
   -- happiness follows.
-  town.hint = Middle(panel, BOX / 2, -SALE - 20)
-  town.rule = Middle(panel, BOX / 2, -SALE - 38, "CENTER", Kit.GREY)
+  town.hint = Middle(panel, 52, -SALE - 20, "LEFT")
+  town.rule = Middle(panel, 52, -SALE - 38, "LEFT")
+  town.loading = Middle(panel, BOX / 2, -HEAD - (Kit.HEIGHT - HEAD) / 2)
   town.board = BuildBoard(panel)
 end
 
@@ -517,7 +520,8 @@ local function RefreshList()
       entry.name:SetText(name)
       entry.zone:SetText(zone)
       entry.Mark(here == id and "Selected" or "Normal")
-      if mode == "cards" then RefreshCard(entry) end
+      if mode == "cards" then RefreshCard(entry)
+      else Kit.Color(entry.zone, here == id and Kit.IVORY or Kit.GREY) end   -- grey is not read on the golden light
     end
   end
   if mode == "prices" then RefreshPrices(places) end
@@ -531,17 +535,19 @@ local function RefreshBoard()
   local board, hunt, H = town.board, UH.Hunt.Current(), UH.Settings.hunt
   board.security:SetText(Kit.Security(UH.Hunt.Zone(selected)))
   local reason = UH.Hunt.Refusal(selected)
-  local text
+  local text, color = nil, Kit.WHITE
   if hunt then
     text = string.format(L("HUNT_PROGRESS"), hunt.kills, H.monsters)
     if hunt.place ~= selected then text = (Kit.Place(hunt.place)) .. " - " .. text
     else text = text .. ", " .. Crowns(Whole(hunt.paid * H.crowns)) end
   elseif reason and reason ~= "away" then
-    text = Kit.Reason(reason)
+    text, color = Kit.Reason(reason), Kit.ORANGE
   else
     text = string.format(L("HUNT_TODAY"), UH.Hunt.Today(), H.perDay)
   end
   board.status:SetText(text)
+  Kit.Color(board.status, color)
+  board.rule:SetText(hunt and hunt.kills < H.monsters and L("GIVE_UP_COST") or board.about)
   Kit.Label(board.button, L(hunt and "GIVE_UP" or "ACCEPT"))
   if hunt then Kit.Enabled(board.button, hunt.kills < H.monsters) else Kit.Enabled(board.button, not reason) end
 end
@@ -694,8 +700,10 @@ local function RefreshTown()
   Kit.SetPopulationHelp(town.help, state)
   Kit.SetHappinessHelp(town.happinessHelp, state)
   Kit.Shown(town.securityHelp, state)
+  town.loading:SetText(state and "" or L("LOADING"))
   if not state then
-    town.population:SetText("...")
+    for _, text in ipairs({ town.population, town.homes, town.treasury }) do text:SetText("...") end
+    for _, text in pairs(town.nature) do text:SetText("...") end
     Kit.SetPopulationTrend(town.trendIcon)
     Kit.SetPopulationBar(town.populationBar)
     town.happiness:SetText("...")
@@ -708,8 +716,7 @@ local function RefreshTown()
     town.hint:Hide()
     town.rule:Hide()
     town.board:Hide()
-    town.parts.production:Hide()
-    town.parts.private:Hide()
+    for _, view in pairs(town.parts) do view:Hide() end
     return
   end
   local trend = UH.Market.Trend(state)
@@ -777,8 +784,9 @@ local function RefreshTown()
   Kit.Main(town.parts.production.mint.sell.Gold, free)
   if part == "production" then RefreshProduction(state, here) end
   if part == "private" then RefreshPrivate(state, here, lists) end
-  town.rule:SetText(here and Refused(part == "production" and SOLD_PUBLIC or grey)
-    or string.format(L("HAPPY_RULE"), UH.Settings.settlement.fullHappinessDays))
+  local refused = here and Refused(part == "production" and SOLD_PUBLIC or grey)
+  town.rule:SetText(refused or string.format(L("HAPPY_RULE"), UH.Settings.settlement.fullHappinessDays))
+  Kit.Color(town.rule, refused and Kit.ORANGE or Kit.GREY)
   Kit.Shown(town.hint, free and part ~= "private")
   Kit.Shown(town.rule, free and part ~= "private")
   RefreshBoard()

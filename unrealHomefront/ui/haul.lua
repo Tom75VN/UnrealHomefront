@@ -104,7 +104,8 @@ local function BuildForm()
     button = Kit.Choice(form, 12 + (index - 1) * (wide + 8), "", function() Change("resource", button.resource) end, wide, -TOP, 30)
     form.goods[index] = button
   end
-  form.only = Middle(form, 12, -TOP - 15, "LEFT")
+  form.onlyIcon = Skin.Icon(form, nil, 24, -TOP - 3, 24)   -- above those of the places
+  form.only = Middle(form, 60, -TOP - 15, "LEFT")
   -- Where.
   Middle(form, 60, -HEADS - 12, "LEFT", Kit.IVORY, SMALL):SetText(L("HAUL_WHERE"))
   form.head = Middle(form, 12 + LEFT - 8 - Kit.SCROLL - 4, -HEADS - 12, "RIGHT", Kit.IVORY, SMALL)
@@ -117,8 +118,8 @@ local function BuildForm()
   form.side = side
   form.units = Number(side, -TOP, function() return "units" .. shown.resource end)
   form.reward = Number(side, -TOP - 96, function() return "reward" end)
-  Kit.Line(side, 0, -TOP - 186, RIGHT)
-  local y = -TOP - 190
+  Kit.Line(side, 0, -TOP - 184, RIGHT)
+  local y = -TOP - 192
   form.sale, form.saleIcon, form.saleName = Kit.Fact(side, "Coins", "", y, 28, RIGHT - Kit.OVER)
   form.cost = Kit.Fact(side, "Transport", L("HAUL_COST"), y - 28, 28, RIGHT - Kit.OVER)
   form.keepName = select(3, Kit.Fact(side, "Crowns", "", y - 56, 28, RIGHT))
@@ -223,7 +224,8 @@ local function RefreshPlaces(places, resource, units, to)
         detail = string.format(L("SETTLEMENT_PAYS"), string.format("%.2f", UH.Sale.Unit(UH.Market.State(town), resource)))
       end
       row.detail:SetText(detail)
-      Kit.Color(row.detail, problem and Kit.ORANGE or Kit.GREY)
+      -- On the golden light grey is not read; why the place chosen takes nothing is said on the right too.
+      Kit.Color(row.detail, id == to and Kit.IVORY or problem and Kit.ORANGE or Kit.GREY)
       row.value:SetText(net and not business and Crowns(net) or "")
       Kit.Color(row.value, net == best and best > least and Kit.GREEN or Kit.WHITE)
       row.Mark(id == to and "Selected" or "Normal")
@@ -272,7 +274,9 @@ local function RefreshForm(own, haul)
     end
   end
   local stock = math.floor(Deals.Stock(own, current.slot, resource))
-  form.only:SetText(#names == 1 and Skin.TextIcon(resource) .. " " .. string.format(L("IN_STOCK"), Whole(stock), L(resource)) or "")
+  Kit.Shown(form.onlyIcon, #names == 1)
+  Skin.Apply(form.onlyIcon, resource)
+  form.only:SetText(#names == 1 and string.format(L("IN_STOCK"), Whole(stock), L(resource)) or "")
 
   local places, owned = Deals.Destinations(resource)
   local to = places[1] and Where(places, owned, resource, haul)

@@ -5,7 +5,7 @@ local Middle, Whole = Kit.Middle, Kit.Whole
 
 -- Trade between players: who buys, who sells, what is to be carried, what the character
 -- publishes, and above them the transport it carries. Every entry opens the same card, except
--- the character's own transport orders (ui/haul.lua).
+-- the transports: the character's own orders (ui/haul.lua), and those to carry (ui/contract.lua).
 local HEAD, BAND = 36, 44       -- the head of the panel; the transport under way, when there is one
 local DEAL, ENTRY = 36, 44      -- a buyer or a seller; a transport, or an entry of the character's own
 local WIDE = Kit.WIDTH - 24     -- a list and its bar
@@ -14,8 +14,8 @@ local ACT = 96                  -- the button that ends a line
 -- Where the columns of a line end: 4 from its edge, then 16 before the button.
 local MONEY = LINE - 4 - ACT - 16
 local PRICE_END, UNITS_END = MONEY - 130, MONEY - 240
--- Under the head, for buyers and sellers: 6 + 40 for the goods, then 22 to the line of the heads.
-local DEALS = 68
+-- Under the head, for buyers and sellers: 8 + 40 for the goods, then 24 for the heads.
+local DEALS = 72
 -- What is left under the head for a list: to the box of 24 with 8 around it, or to the edge.
 local ROOM, OWN_ROOM = Kit.HEIGHT - HEAD - 8 - Kit.INFO - 8, Kit.HEIGHT - HEAD - 8
 local SMALL = "GameFontHighlightSmall"
@@ -29,7 +29,7 @@ local QUANTITY = { steps = { -100, -10, 10, 100 }, names = { "-100", "-10", "+10
 local PRICE = { steps = { -100, -10, 10, 100 }, names = { "-1", "-0.1", "+0.1", "+1" } }
 local CHOICE = { steps = { -1, false, false, 1 }, names = { "<", false, false, ">" } }
 
-local list, card, haul
+local list, card, haul, contract
 local mode = "order"
 local wanted = {}   -- the goods looked at among the buyers and among the sellers
 local rewind        -- another list is asked for: from its first line
@@ -75,11 +75,6 @@ end
 
 -- The state of an entry in a few words, and its colour.
 local function Status(item)
-  if item.type == "mission" then
-    local mission = Deals.Mission()
-    return string.format(L("MISSION_TIME"), Whole(mission.units), L(mission.resource),
-      Kit.Destination(mission.to), Minutes(mission.deadline)), Kit.GOLD
-  end
   local deal, state = Deal(item)
   if item.type == "order" then
     if not deal or deal.left < 1 then return L("ORDER_NONE"), Kit.GREY end
@@ -104,7 +99,6 @@ local function Status(item)
 end
 
 local function Name(item)
-  if item.type == "mission" then return L("ROW_MISSION") end
   -- The character's own slots are numbered: what they hold is in their state.
   if item.number then return string.format(L("SLOT_" .. item.type), item.number) .. " - " .. At(item.business, item.place) end
   return string.format(L("ROW_" .. item.type), L(item.resource)) .. " - " .. At(item.business, item.place)
@@ -246,49 +240,6 @@ function cards.offer(card, item)
   end)
 end
 
--- Another player's transport order.
-function cards.haul(card, item)
-  local haul = Deal(item)
-  local status = Trade.Haul(haul, UH.Network.Now())
-  if status == "closed" or status == "carried" then return false end
-  item.resource = haul.resource
-  card.lines = { (Status(item)), string.format(L("LOAD_AT"), At(item.business, item.place)),
-    string.format(L("HAUL_TIME"), UH.Settings.transport.seconds / 60) }
-  Action(card, "ACCEPT", Deals.Mission() == nil, function()
-    local done, reason = Deals.Accept(item.place, item.owner, item.business, item.slot)
-    if done then selected = { type = "mission" } end
-    Done(done, reason, L("ACCEPTED"))
-  end)
-  if Deals.Mission() then card.refused, card.result = true, L("WHY_busy") end
-end
-
--- The transport the character carries.
-function cards.mission(card)
-  local mission = Deals.Mission()
-  if not mission then return false end
-  local business = Trade.SOURCE[mission.resource]
-  local there = mission.loaded and UH.Market.Here() == Trade.Where(mission.to)
-    or not mission.loaded and UH.Owner.IsHere(mission.place, business)
-  card.lines = { (Status({ type = "mission" })), string.format(L("REWARD_IS"), Whole(mission.reward)),
-    mission.loaded and string.format(L(there and "DELIVER_HERE" or "DELIVER_TO"), Kit.Destination(mission.to))
-      or string.format(L("LOAD_AT"), At(business, mission.place)) }
-  if mission.loaded then
-    Action(card, "DELIVER", there, function()
-      local done, reason = Deals.Unload()
-      Done(done, reason, done and string.format(L("HAUL_DONE"), Whole(done.net), Whole(done.tax)))
-    end)
-  else
-    Action(card, "LOAD", there, function()
-      local done, reason = Deals.Load()
-      Done(done, reason, L("LOADED"))
-    end)
-  end
-  Action(card, "GIVE_UP", true, function()
-    local done, reason = Deals.GiveUp()
-    Done(done, reason, L("GIVEN_UP"))
-  end)
-end
-
 -- Views ----------------------------------------------------------------------------
 
 local function Crowns(value) return string.format(L("CROWNS_HELD"), value) end
@@ -339,10 +290,11 @@ local function Lines(parent, y, height, Fill, Write)
   return lines
 end
 
--- What the button of a line says: in gold what can be done from here now, else only to look.
+-- What the button of a line says: what can be done from here now, else only to look. In gold, but
+-- for a transport to load or deliver here (list.due): it comes first, and one action is in gold.
 local function Act(row, label, now)
   Kit.Label(row.act, L(now and label or "VIEW"))
-  Kit.Main(row.act, now)
+  Kit.Main(row.act, now and not list.due)
 end
 
 local function FillDeal(row)
@@ -431,7 +383,7 @@ local function BuildDeals(view, kind)
   local wide = (WIDE - (#goods - 1) * 8) / #goods
   view.cells = {}
   for index, name in ipairs(goods) do
-    local cell = Kit.Choice(view, 12 + (index - 1) * (wide + 8), "", function() Show(kind, name) end, wide, -6, 40)
+    local cell = Kit.Choice(view, 12 + (index - 1) * (wide + 8), "", function() Show(kind, name) end, wide, -8, 40)
     Skin.Icon(cell, name, 12, -8, 24)
     Middle(cell, 44, -13, "LEFT"):SetText(L(name))
     cell.best = Middle(cell, wide - 8 - Kit.OVER, -13, "RIGHT")
@@ -517,7 +469,7 @@ local function BuildCard(view)
     card.fields[index] = row
   end
   card.result = Middle(card, Kit.WIDTH / 2, -384)
-  -- The first action, in gold, stands on the right as the one of a sale does.
+  -- The first action, in gold, stands on the right as the one of a sale does; alone, in the middle.
   card.actions = {}
   for index = 1, 2 do
     local button
@@ -587,6 +539,7 @@ end
 
 local function RefreshBand(mission)
   local band = list.band
+  list.due = nil
   Kit.Shown(band, mission)
   local top = HEAD + (mission and BAND or 0)
   if list.top ~= top then
@@ -606,6 +559,7 @@ local function RefreshBand(mission)
   Kit.Color(band.left, left <= 10 and Kit.RED or Kit.WHITE)
   band.reward:SetText(string.format(L("REWARD_IS"), Whole(mission.reward)))
   Act(band, mission.loaded and "DELIVER" or "LOAD", there and true or false)
+  list.due = there and true or nil
 end
 
 local function RefreshCells(view, kind, lists)
@@ -655,10 +609,14 @@ local function RefreshList()
 
   local none, more = NOTHING[mode], nil
   if mode == "own" then none, more = "NO_BUSINESS", "HOW_TO_BUY"
-  elseif count.order + count.offer + count.haul == 0 then none, more = "NO_DEALS", "NO_DEALS_YET" end
+  else
+    more = "NO_DEALS_YET"
+    if count.order + count.offer + count.haul == 0 then none = "NO_DEALS" end
+  end
   list.empty:SetText(#items == 0 and L(core and none or problem or "LOADING") or "")
   list.more:SetText(#items == 0 and core and more and L(more) or "")
   Kit.Shown(list.go, #items == 0 and core and mode == "own")
+  Kit.Main(list.go, not list.due)
 end
 
 -- Returns false when the entry is no longer there.
@@ -667,9 +625,12 @@ function RefreshCard()
   if item.type ~= "mission" and not UH.Network.State(item.place) then return false end
   local own = item.type ~= "mission" and item.owner == (UH.Core() and UH.Core().Me())
   local form = own and item.type == "haul"
-  Kit.Shown(card, not form)
+  local carry = not own and (item.type == "haul" or item.type == "mission")
+  Kit.Shown(card, not form and not carry)
   Kit.Shown(haul, form)
+  Kit.Shown(contract, carry)
   if form then return Window.Haul.Refresh(item, values, Name(item)) end
+  if carry then return Window.Contract.Refresh(item) end
   local spec = { lines = {}, fields = {}, actions = {} }
   if cards[(own and "own" or "") .. item.type](spec, item) == false then return false end
   if selected ~= item then return RefreshCard() end
@@ -704,6 +665,12 @@ function RefreshCard()
     end
     Kit.Shown(button, action ~= nil)
   end
+  local first, x = card.actions[1], spec.actions[2] and Kit.WIDTH / 2 + 4 or (Kit.WIDTH - 200) / 2
+  if first.x ~= x then
+    first:ClearAllPoints()
+    first:SetPoint("TOPLEFT", card, "TOPLEFT", x, -400)
+    first.x = first:IsVisible() and x or nil   -- as for the list
+  end
   return true
 end
 
@@ -715,6 +682,7 @@ Window.Page({
     BuildList(view)
     BuildCard(view)
     haul = Window.Haul.Build(view, function() Choose(nil) end)
+    contract = Window.Contract.Build(view, function() Choose(nil) end, Choose)
   end,
   -- The goods advised follow what is carried when the window opens.
   Reset = function() wanted = {} end,
@@ -729,6 +697,7 @@ Window.Page({
     if selected then return end
     card:Hide()
     haul:Hide()
+    contract:Hide()
     RefreshList()
   end,
 })

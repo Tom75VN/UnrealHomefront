@@ -32,9 +32,13 @@ function Score.Get()
   return character and Number(character.score) or 0
 end
 
+-- Shown above the head too; an error of the display must not stop a sale.
 local function Give(points)
   local character = UH.Character()
-  if character and points > 0 then character.score = min(MOST, Score.Get() + points) end
+  if not character or points <= 0 then return end
+  local before = Score.Get()
+  character.score = min(MOST, before + points)
+  UH.Run("float", UH.Float, "Rankings", character.score - before)
 end
 
 -- Units gathered by hand.

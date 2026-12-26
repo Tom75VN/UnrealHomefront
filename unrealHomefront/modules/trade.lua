@@ -312,22 +312,29 @@ function Deals.Mission()
   return mission
 end
 
-function Deals.Accept(place, owner, business, slot)
-  if Deals.Mission() then return nil, "busy" end
+-- Why the character cannot accept this transport now, or nil when it can.
+function Deals.Refusal(place, owner, business, slot)
+  if Deals.Mission() then return "busy" end
   local haul, state = Deals.Get(place, owner, "haul" .. business .. slot)
   local now, me = UH.Network.Now(), Me()
+  if not now or not me then return "loading" end
   local status = Trade.Haul(haul, now)
-  if status == "closed" then return nil, "closed" end
-  if status == "carried" then return nil, "carried" end
-  if owner == me then return nil, "own" end
-  if Trade.Barred(haul, me) then return nil, "late" end
-  local resource = haul.resource
+  if status == "closed" or status == "carried" then return status end
+  if owner == me then return "own" end
+  if Trade.Barred(haul, me) then return "late" end
   local licence = Trade.Alive(state, owner, business, now)
-  if not licence or licence.faction ~= UH.Core().Faction() or not Trade.Reaches(UH.World, haul.to, resource) then
-    return nil, "closed"
+  if not licence or licence.faction ~= UH.Core().Faction() or not Trade.Reaches(UH.World, haul.to, haul.resource) then
+    return "closed"
   end
-  local quote, reason = Deals.QuoteLoad(owner, haul.to, resource, haul.units)
-  if not quote then return nil, reason end
+  local quote, reason = Deals.QuoteLoad(owner, haul.to, haul.resource, haul.units)
+  if not quote then return reason end
+end
+
+function Deals.Accept(place, owner, business, slot)
+  local refusal = Deals.Refusal(place, owner, business, slot)
+  if refusal then return nil, refusal end
+  local haul, now = Deals.Get(place, owner, "haul" .. business .. slot), UH.Network.Now()
+  local resource = haul.resource
   local mission = { place = place, owner = owner, slot = slot, resource = resource, since = haul.at, to = haul.to,
     units = haul.units, reward = haul.reward }
   local recorded, why = UH.Network.Act({ kind = "A", place = place, owner = owner, slot = slot,

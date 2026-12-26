@@ -11,7 +11,7 @@ local MERGE = 0.6      -- seconds during which more of a resource adds to its li
 local MOST = 4         -- lines at once; the oldest gives its place
 local COLORS = { Crowns = { 1, 0.93, 0.7 }, Gold = { 1, 0.82, 0 }, Iron = { 0.82, 0.86, 0.92 },
   Wood = { 0.85, 0.62, 0.36 }, Food = { 0.6, 0.92, 0.4 },
-  Supplies = { 0.95, 0.75, 0.45 } }
+  Supplies = { 0.95, 0.75, 0.45 }, Rankings = { 1, 0.75, 0.25 } }   -- Rankings: points of score
 local WHITE = { 1, 1, 1 }
 
 local frame
