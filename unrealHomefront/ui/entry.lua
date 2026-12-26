@@ -1,0 +1,355 @@
+local UH = UnrealHomefront
+local L, Skin, Window = UH.L, UH.Skin, UH.Window
+
+-- How the window opens without typing /uh: a button while the player stands in a
+-- settlement, a mine, a farm or a forest, while an upkeep is late, in the zone of its
+-- hunting mission, and all the time on a phone.
+local button
+
+-- Under the window of what is gathered, or Warfront's capture panel, while one is
+-- shown: their height changes, and on a phone they start lower.
+local under = false   -- the panel, nil for the top of the screen, false before the first time
+local function Place(panel)
+  button:ClearAllPoints()
+  if panel then
+    button:SetPoint("TOP", panel, "BOTTOM", 0, -8)
+  else
+    button:SetPoint("TOP", UIParent, "TOP", 0, -140)
+  end
+  under = panel
+end
+
+local function Late()
+  local late, first = 0, nil
+  for _, own in ipairs(UH.Owner.List()) do
+    if own.state == "late" then late, first = late + 1, first or own end
+  end
+  return late, first
+end
+
+-- The text of the button and what it opens; nil for no button.
+local function Offered()
+  local core = UH.Core()
+  if not core or not UH.Character() then return nil end
+  local town = UH.Market.Here()
+  if town then return UH.World.settlements[town].name, "prices", town end
+  if Late() > 0 then return L("UPKEEP_LATE"), "businesses" end
+  local here = UH.Owner.Here()[1]
+  if here then return L(here.kind), "businesses", here end
+  local hunt = UH.Hunt.Shown()
+  if hunt then return string.format(L("HUNT_PROGRESS"), hunt.kills, UH.Settings.hunt.monsters), "prices", hunt.place end
+  if core.Mobile() then return L("HOMEFRONT") end
+  return nil
+end
+
+-- Once after each loading: production has stopped, and what remains to be done.
+local reminded = false
+local function Remind()
+  if reminded or not UH.Network.Now() then return end
+  reminded = true
+  local late, first = Late()
+  if late == 0 then return end
+  local days = (first.business.paidUntil - UH.Network.Now()) / 86400 + UH.Settings.business.graceDays
+  Window.Say(string.format(L("REMINDER"), late, days))
+end
+
+-- Once for a new character: where the first steps are written.
+local function Welcome()
+  local character = UH.Character()
+  if not character or character.welcomed then return end
+  if UH.Guide.Step() == 1 then
+    character.welcomed = true
+    Window.Say(L("GUIDE_HELLO"))
+  end
+end
+
+-- What the character owned is remembered, so that a business lost while it was
+-- away is said, once. owned["mine:EF"] = paid until.
+local function Losses()
+  local character, now = UH.Character(), UH.Network.Now()
+  if not character or not now then return end
+  if type(character.owned) ~= "table" then character.owned = {} end
+  local owned, held = character.owned, {}
+  for _, own in ipairs(UH.Owner.List()) do
+    local key = own.kind .. ":" .. own.place
+    owned[key], held[key] = own.business.paidUntil, true
+  end
+  local grace = UH.Settings.business.graceDays * 86400
+  for key, paidUntil in pairs(owned) do
+    if not held[key] and (type(paidUntil) ~= "number" or now >= paidUntil + grace) then
+      owned[key] = nil
+      local _, _, kind, place = string.find(key, "^(%a+):(.+)$")
+      if kind then Window.Say(string.format(L("LOST"), L(kind) .. " - " .. (Window.Kit.Place(place)))) end
+    end
+  end
+end
+
+-- What the character gathers: what is carried, what the place still has, and why
+-- nothing is gathered. With Warfront its panel already has the Gold, and grows at the
+-- bottom for the Iron; without it, one window of ours for both, in the same place.
+local IRON = "Iron"
+-- Tints of a grey fill with relief: brighter than the colour seen.
+local FILLS = { Gold = { 1, 0.72, 0.15 }, Iron = { 0.45, 0.68, 1 }, Wood = { 0.7, 0.46, 0.24 }, Food = { 0.92, 0.2, 0.16 } }
+local KINDS = { GOLD_MINE = "mine", FARM = "farm", FOREST = "forest" }
+local updateTold = false
+
+-- A resource in one of the two. extension: Warfront's panel, or nil for ours.
+local function Gauge(parent, mobile, extension)
+  local Kit = Window.Kit
+  local gauge = { long = mobile and 211 or 176, size = mobile and 22 or 16, high = extension and 12 or 14,
+    edge = extension and 2 or 14 / 9, gap = mobile and 9 or 7, plain = extension ~= nil, told = false }
+  local width = parent:GetWidth() - 16
+  gauge.icon = Skin.Icon(parent, nil, 0, 0, gauge.size, gauge.size, "OVERLAY")
+  -- No height on these texts: the client draws them at the top of it.
+  gauge.carried = Kit.Middle(parent, 0, 0, "LEFT", Kit.WHITE, "GameFontHighlightSmall")
+  gauge.carried:ClearAllPoints()
+  gauge.carried:SetPoint("LEFT", gauge.icon, "RIGHT", 4, 0)
+  gauge.bar = Kit.View(parent, 0, 0, gauge.long, gauge.high)
+  if extension then
+    local track = gauge.bar:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints(gauge.bar)
+    extension.BarFrame(track)
+  else
+    Skin.Strip(gauge.bar, "BarTrack", gauge.high)
+    Skin.Rim(gauge.bar, gauge.high)
+  end
+  gauge.fill = gauge.bar:CreateTexture(nil, "ARTWORK")
+  gauge.fill:SetTexture("Interface\\AddOns\\unrealHomefront\\media\\bar")
+  -- In Warfront's panel, the same fill as its Gold bar.
+  if extension and extension.BarFill then extension.BarFill(gauge.fill) end
+  gauge.fill:SetPoint("TOPLEFT", gauge.bar, "TOPLEFT", gauge.edge, -gauge.edge)
+  gauge.fill:SetHeight(gauge.high - 2 * gauge.edge)
+  -- Half a unit up, as Warfront's number in its Gold bar.
+  gauge.left = Kit.Middle(gauge.bar, gauge.long / 2, 0.5 - gauge.high / 2, "CENTER", Kit.WHITE, "GameFontHighlightSmall")
+  local font, size = gauge.left:GetFont()
+  if font and type(size) == "number" and size > 2 then gauge.left:SetFont(font, size - 2, "OUTLINE") end
+  -- On one line: this client does not wrap a text reliably.
+  gauge.reason = Kit.Text(parent, 0, 0, width, "CENTER", Kit.RED, "GameFontHighlightSmall")
+  return gauge
+end
+
+-- reason: the end of a GATHER_ text, or nil.
+local function Fill(gauge, resource, owned, limit, level, stock, reason)
+  local Kit = Window.Kit
+  local whole = gauge.plain and tostring or Kit.Whole     -- Warfront writes 2000, we write 2 000
+  if resource ~= gauge.resource then
+    gauge.resource, gauge.owned, gauge.level, gauge.told = resource, nil, nil, false
+    Skin.Apply(gauge.icon, resource)
+    local color = FILLS[resource]
+    gauge.fill:SetVertexColor(color[1], color[2], color[3])
+  end
+  if owned ~= gauge.owned or limit ~= gauge.limit then
+    gauge.owned, gauge.limit = owned, limit
+    gauge.carried:SetText(whole(owned) .. " / " .. whole(limit))
+    gauge.wide = gauge.size + 4 + (gauge.carried:GetStringWidth() or 0)
+  end
+  -- Another place may have as much left out of another stock.
+  if level ~= gauge.level or stock ~= gauge.stock then
+    gauge.level, gauge.stock = level, stock
+    gauge.left:SetText(whole(level) .. " / " .. whole(stock))
+    Kit.Shown(gauge.fill, level > 0)
+    if level > 0 then gauge.fill:SetWidth((gauge.long - 2 * gauge.edge) * math.min(1, level / stock)) end
+  end
+  if reason ~= gauge.told then
+    gauge.told = reason
+    if reason then gauge.reason:SetText(string.format(L("GATHER_" .. reason), L(resource))) end
+  end
+end
+
+-- Puts the gauge at y under the top of its parent and returns where it ends. small:
+-- its bar alone. The parent is shown before.
+local function Stack(parent, gauge, y, small)
+  local Kit = Window.Kit
+  local bar = small and y or y + gauge.size + gauge.gap
+  local bottom = bar + gauge.high
+  if y ~= gauge.y or small ~= gauge.small then
+    gauge.y, gauge.small, gauge.placed = y, small, nil
+    Kit.Shown(gauge.icon, not small)
+    Kit.Shown(gauge.carried, not small)
+    gauge.bar:ClearAllPoints()
+    gauge.bar:SetPoint("TOP", parent, "TOP", 0, -bar)
+    gauge.reason:ClearAllPoints()
+    gauge.reason:SetPoint("TOP", parent, "TOP", 0, -(bottom + gauge.gap))
+  end
+  if gauge.wide ~= gauge.placed then     -- the picture and its number, in the middle together
+    gauge.placed = gauge.wide
+    gauge.icon:ClearAllPoints()
+    gauge.icon:SetPoint("TOP", parent, "TOP", math.floor((gauge.size - gauge.wide) / 2), -y)
+  end
+  local told = gauge.told and not small and true or false
+  if told ~= gauge.telling then
+    gauge.telling = told
+    Kit.Shown(gauge.reason, told)
+  end
+  return told and bottom + gauge.gap + 16 or bottom
+end
+
+local function Tall(frame, height)
+  if frame.tall ~= height then
+    frame.tall = height
+    frame:SetHeight(height)
+  end
+end
+
+-- Our window: the picture of the place in a medallion above its name, as Warfront.
+local window
+local function BuildWindow(mobile)
+  local Kit = Window.Kit
+  window = CreateFrame("Frame", "UnrealHomefrontGathered", UIParent)
+  window:SetWidth(mobile and 286 or 270)
+  window:SetHeight(100)
+  window:SetPoint("TOP", UIParent, "TOP", 0, mobile and -78 or -40)
+  Skin.Box(window, "Panel", Skin.PANEL)
+  local medal, icon = mobile and 68 or 36, mobile and 44 or 23
+  window.title = Kit.Text(window, 20, -19, window:GetWidth() - 40, "CENTER", Kit.GOLD, "GameFontNormal")
+  window.medal = window:CreateTexture(nil, "ARTWORK")
+  Skin.Apply(window.medal, "Medallion")
+  window.medal:SetWidth(medal)
+  window.medal:SetHeight(medal)
+  window.medal:SetPoint("BOTTOM", window, "TOP", 0, -17)
+  window.icon = Skin.Icon(window, nil, 0, 0, icon, icon, "OVERLAY")
+  window.icon:ClearAllPoints()
+  window.icon:SetPoint("CENTER", window.medal, "CENTER", 0, 0)
+  window.gold, window.iron = Gauge(window, mobile), Gauge(window, mobile)
+end
+
+local function ShowIronGauge(on)
+  if window.ironShown == on then return end
+  window.ironShown = on
+  local gauge = window.iron
+  gauge.y, gauge.telling = nil, nil      -- all placed again when it comes back
+  for _, part in ipairs({ gauge.icon, gauge.carried, gauge.bar, gauge.reason }) do Window.Kit.Shown(part, on) end
+end
+
+-- The Iron of this mine: carried, limit, left, the full stock and why none is gathered.
+local function Mined(core)
+  if not core or not UH.Character() then return nil end
+  local id, kind, allowed = core.Site()
+  if kind ~= "GOLD_MINE" then return nil end
+  local level, stock, _, mining = UH.Iron.View(id)
+  local owned, limit = UH.Purse.Get(IRON)
+  if not level or not owned then return nil end
+  return owned, limit, level, stock, allowed and not mining and owned >= limit and "full" or nil
+end
+
+-- Returns what the button goes under, nil for nothing.
+local joined
+local function ShowGathered(core)
+  local owned, limit, level, stock, reason = Mined(core)
+  local extension, small
+  if owned then extension, small = core.PanelExtension() end
+  if extension then
+    joined = extension
+    joined:Show()
+    -- The space Warfront leaves between two lines, then under the last one.
+    joined.iron = joined.iron or Gauge(joined, core.Mobile(), joined)
+    Fill(joined.iron, IRON, owned, limit, level, stock, reason)
+    Tall(joined, Stack(joined, joined.iron, small and 9 or 7, small) + (small and 8 or 13))
+  elseif joined then
+    joined:Hide()
+  end
+
+  local view = core and core.Gathering()
+  if view and view.owned then
+    if not window then BuildWindow(core.Mobile()) end
+    window:Show()
+    local _, kind = core.Site()
+    kind = KINDS[kind] or window.kind or "mine"
+    if kind ~= window.kind then
+      window.kind = kind
+      Skin.Apply(window.icon, Window.Kit.ICONS[kind])
+    end
+    local name = view.name or L(kind)
+    if name ~= window.name then
+      window.name = name
+      window.title:SetText(name)
+    end
+    Fill(window.gold, view.resource, view.owned, view.limit, view.left, view.stock, view.refusal)
+    local y = Stack(window, window.gold, 42, false)
+    ShowIronGauge(owned ~= nil)
+    if owned then
+      Fill(window.iron, IRON, owned, limit, level, stock, reason)
+      y = Stack(window, window.iron, y + window.iron.gap + 3, false)
+    end
+    Tall(window, y + 13)
+    return window
+  end
+  if window then window:Hide() end
+  return extension or core and core.CapturePanel() or nil
+end
+
+-- What is gathered and the button, together.
+local function Show()
+  local core = UH.Core()
+  local above = ShowGathered(core)
+  local text, page, target = Offered()
+  local shown = text ~= nil and not Window.Shown()
+  if shown and not button then
+    -- Larger under a finger. Width over height as in the picture.
+    local width, height = 130, 28
+    if core.Mobile() then width, height = 168, 36 end
+    button = CreateFrame("Button", "UnrealHomefrontEnter", UIParent)
+    button.least = width
+    button:SetWidth(width)
+    button:SetHeight(height)
+    Skin.Strip(button, "Entry", height)
+    -- Given no size: it stays on one line, can be measured and sits in the middle.
+    button.label = Window.Kit.Middle(button, 0, 0, "CENTER", Window.Kit.GOLD)
+    button.label:ClearAllPoints()
+    button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
+    button:SetScript("OnClick", function() Window.Open(button.page, button.target) end)
+  end
+  if button then
+    button.page, button.target = page, target
+    if text and text ~= button.text then
+      button.text = text
+      Window.Kit.Label(button, text)
+      -- A long text stretches the middle only: the two ends keep their shape.
+      button:SetWidth(math.max(button.least, math.ceil(button.label:GetStringWidth() or 0) + 24))
+    end
+    local move = shown and (above ~= under or not button:IsShown())
+    Window.Kit.Shown(button, shown)
+    -- After it is shown: SetPoint on a hidden frame does not always take on this client.
+    if move then Place(above) end
+  end
+end
+
+-- Warfront shows and hides its panel between two of our ticks: ours go with it, not up
+-- to a second later. Looked for ten times a second, then one IsShown a frame.
+local panel, panelShown, lookAt = nil, false, 0
+CreateFrame("Frame", "UnrealHomefrontPanelWatch", UIParent):SetScript("OnUpdate", function()
+  if not panel then
+    local now = GetTime()
+    if now < lookAt then return end
+    lookAt = now + 0.1
+    local core = UH.Core()
+    panel = core and core.CapturePanel()
+    if not panel then return end
+  end
+  local shown = panel:IsShown() and true or false
+  if shown == panelShown then return end
+  panelShown = shown
+  UH.Run("panel", Show)
+end)
+
+UH.EverySecond(function()
+  Remind()
+  Welcome()
+  Losses()
+  Show()
+  local core = UH.Core()
+  -- With Warfront, it tells both itself.
+  local resource, amount = nil, nil
+  if core then resource, amount = core.Gathered() end
+  if resource then UH.Float(resource, amount, true) end
+  if core then resource, amount = core.Gained() end
+  if resource then
+    UH.Float(resource, amount)
+    Window.Say("+" .. amount .. " " .. L(resource))
+  end
+  if core and not updateTold and core.Outdated() then
+    updateTold = true
+    Window.Say(L("GATHER_OLD"))
+  end
+  Window.Refresh()
+end)

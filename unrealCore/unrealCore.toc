@@ -1,0 +1,22 @@
+## Interface: 11200
+## Title: |cffffffffUnreal |cfff5ae0aCore|r
+## Notes: Shared resources and messages of Unreal Homefront and Warfront.
+## Notes-frFR: Ressources et messages communs à Unreal Homefront et Warfront.
+## Notes-esES: Recursos y mensajes compartidos por Unreal Homefront y Warfront.
+## Notes-ruRU: Общие ресурсы и сообщения Unreal Homefront и Warfront.
+## Notes-zhCN: Unreal Homefront 与 Warfront 共用的资源和消息。
+## Author: Tom
+## Version: 0.0.1
+## SavedVariables: UnrealCoreDB
+
+core\init.lua
+data\warfront.lua
+core\store.lua
+core\channel.lua
+core\solo.lua
+core\warfront.lua
+core\api.lua
+core\messages.lua
+core\gather.lua
+core\professions.lua
+core\status.lua

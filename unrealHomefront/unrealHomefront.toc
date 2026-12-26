@@ -1,0 +1,95 @@
+## Interface: 11200
+## Title: |cffffffffUnreal |cfff5ae0aHomefront|r
+## Notes: Settlements, trade, private businesses and Crowns.
+## Notes-frFR: Settlements, commerce, entreprises privées et Crowns.
+## Notes-esES: Asentamientos, comercio, empresas privadas y Crowns.
+## Notes-ruRU: Поселения, торговля, частные предприятия и Crowns.
+## Notes-zhCN: 定居点、贸易、私营企业与 Crowns。
+## Author: Tom
+## Version: 0.0.1
+## SavedVariables: UnrealHomefrontDB
+## OptionalDeps: unrealCore, unrealHomefront_Cloud
+
+libs\UnrealSettings\Widgets.lua
+libs\UnrealSettings\Window.lua
+libs\UnrealSettings\Update.lua
+libs\UnrealSettings\TouchKit.lua
+libs\UnrealSettings\Touch.lua
+
+core\init.lua
+core\locale.lua
+locales\enUS.lua
+locales\frFR.lua
+locales\esES.lua
+locales\ruRU.lua
+locales\zhCN.lua
+locales\manual_enUS.lua
+locales\manual_frFR.lua
+locales\manual_esES.lua
+locales\manual_ruRU.lua
+locales\manual_zhCN.lua
+data\settings.lua
+data\world.lua
+data\open.lua
+data\maps.lua
+data\textures.lua
+data\letters.lua
+data\dungeons.lua
+rules\round.lua
+rules\money.lua
+rules\price.lua
+rules\craft.lua
+rules\settlement.lua
+rules\security.lua
+rules\business.lua
+rules\sale.lua
+rules\mine.lua
+rules\clock.lua
+rules\trade.lua
+rules\ledger.lua
+rules\sync.lua
+rules\cloud.lua
+core\events.lua
+core\start.lua
+core\messages.lua
+core\save.lua
+core\purse.lua
+modules\iron.lua
+modules\network.lua
+modules\news.lua
+modules\market.lua
+modules\owner.lua
+modules\trade.lua
+modules\carrier.lua
+modules\guide.lua
+modules\score.lua
+modules\cloud.lua
+modules\web.lua
+modules\played.lua
+modules\capture.lua
+modules\kills.lua
+modules\hunt.lua
+modules\dungeon.lua
+modules\version.lua
+modules\status.lua
+ui\skin.lua
+ui\float.lua
+ui\carrier.lua
+ui\window.lua
+ui\letters.lua
+ui\home.lua
+ui\settlement.lua
+ui\business.lua
+ui\haul.lua
+ui\late.lua
+ui\trade.lua
+ui\rank.lua
+ui\start.lua
+ui\settings.lua
+ui\paste.lua
+ui\manual.lua
+ui\news.lua
+ui\entry.lua
+ui\minimap.lua
+ui\contours.lua
+ui\map.lua
