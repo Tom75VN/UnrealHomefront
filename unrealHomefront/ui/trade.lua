@@ -4,8 +4,8 @@ local Kit = Window.Kit
 local Middle, Whole = Kit.Middle, Kit.Whole
 
 -- Trade between players: who buys, who sells, what is to be carried, what the character
--- publishes, and above them the transport it carries. Every entry opens the same card, except
--- the transports: the character's own orders (ui/haul.lua), and those to carry (ui/contract.lua).
+-- publishes, and above them the transport it carries. An entry opens its card: an order or a price
+-- (ui/deal.lua), a transport of the character's own (ui/haul.lua) or one to carry (ui/contract.lua).
 local HEAD, BAND = 36, 44       -- the head of the panel; the transport under way, when there is one
 local DEAL, ENTRY = 36, 44      -- a buyer or a seller; a transport, or an entry of the character's own
 local WIDE = Kit.WIDTH - 24     -- a list and its bar
@@ -23,13 +23,8 @@ local VIEWS = { "order", "offer", "haul", "own" }
 local TABS = { order = "BUYERS", offer = "SELLERS", haul = "TRANSPORTS", own = "OWN_DEALS" }
 local GOODS = { order = { "Iron", "Wood", "Supplies" }, offer = { "Gold", "Iron", "Food", "Wood" } }
 local NOTHING = { order = "NO_ORDER", offer = "NO_OFFER", haul = "NO_HAUL" }
--- Down a card: 36 + 8 + 3 x 18 + 8 = 106, the line, four fields of 66 to 374, the result and the actions.
-local FIELDS, FIELD, STEP = 110, 66, 92
-local QUANTITY = { steps = { -100, -10, 10, 100 }, names = { "-100", "-10", "+10", "+100" } }
-local PRICE = { steps = { -100, -10, 10, 100 }, names = { "-1", "-0.1", "+0.1", "+1" } }
-local CHOICE = { steps = { -1, false, false, 1 }, names = { "<", false, false, ">" } }
 
-local list, card, haul, contract
+local list, deal, haul, contract
 local mode = "order"
 local wanted = {}   -- the goods looked at among the buyers and among the sellers
 local rewind        -- another list is asked for: from its first line
@@ -73,13 +68,14 @@ local function Stock(item, state)
   return business and business.stock[item.resource] or 0
 end
 
--- The state of an entry in a few words, and its colour.
+-- The state of an entry in a few words, its colour, and whether it is an order that waits: paid
+-- less than the settlement pays, it brings nothing.
 local function Status(item)
   local deal, state = Deal(item)
   if item.type == "order" then
     if not deal or deal.left < 1 then return L("ORDER_NONE"), Kit.GREY end
     if not Trade.Open(deal, UH.Price.Unit(state.settlement, deal.resource)) then
-      return string.format(L("ORDER_WAITS"), Amount(deal.left, deal.resource), Money(deal.price)), Kit.GREY
+      return string.format(L("ORDER_WAITS"), Amount(deal.left, deal.resource), Money(deal.price)), Kit.GREY, true
     end
     return string.format(L("ORDER_AT"), Amount(deal.left, deal.resource), Money(deal.price)), Kit.WHITE
   end
@@ -102,142 +98,6 @@ local function Name(item)
   -- The character's own slots are numbered: what they hold is in their state.
   if item.number then return string.format(L("SLOT_" .. item.type), item.number) .. " - " .. At(item.business, item.place) end
   return string.format(L("ROW_" .. item.type), L(item.resource)) .. " - " .. At(item.business, item.place)
-end
-
--- Cards ---------------------------------------------------------------------------
---
--- A card: lines of text, up to four values to choose, a result (refused: why not) and two actions
--- { label, run, on }, run returning done, reason and the message to say.
-
-local function Field(card, key, label, kind, low, high, default, show)
-  if values[key] == nil then values[key] = default end
-  values[key] = math.max(low, math.min(high, values[key]))
-  card.fields[#card.fields + 1] = { key = key, kind = kind, low = low, high = high,
-    text = string.format(L(label), show and show(values[key]) or Whole(values[key])) }
-  return values[key]
-end
-
--- One of a list, turned with "<" and ">".
-local function Pick(card, key, label, list, default, show)
-  local first = 1
-  for index, value in ipairs(list) do
-    if value == default then first = index end
-  end
-  local index = Field(card, key, label, CHOICE, 0, #list + 1, first, function(value)
-    return show(list[(value - 1) % #list + 1])
-  end)
-  index = (index - 1) % #list + 1
-  values[key] = index
-  return list[index]
-end
-
-local function Action(card, label, on, run)
-  card.actions[#card.actions + 1] = { label = L(label), on = on, run = run }
-end
-
-local function Done(done, reason, text)
-  if done then Window.Say(text) else Window.note = Kit.Reason(reason) end
-end
-
-local cards = {}
-
--- One of the character's own orders of Iron, Wood or Supplies.
-function cards.ownorder(card, item)
-  local own = UH.Owner.Get(item.place, item.business)
-  if not own then return false end
-  local order, state = Deal(item)
-  local open = order and order.left >= 1
-  local resource = Pick(card, "resource", "RESOURCE", { "Iron", "Wood", "Supplies" }, open and order.resource or item.resource, L)
-  local public = UH.Price.Unit(state.settlement, resource)
-  card.lines = { string.format(L("SETTLEMENT_PAYS"), string.format("%.2f", public)), (Status(item)), L("RETURNED") }
-  local same = open and order.resource == resource
-  local room = Deals.Room(own, item.slot, resource)
-  local least = math.floor(public * 100) + 1
-  local units, price = 0, 0
-  if room >= 1 then
-    units = Field(card, "units" .. resource, "QTY", QUANTITY, 1, room, same and order.left or 100)
-    price = Field(card, "price" .. resource, "PRICE_EACH", PRICE, least,
-      Trade.MaxPrice(UH.Network.Zone(item.place) or state.settlement.zone, resource),
-      same and order.price or least + 9, Money)
-    card.result = string.format(L("RESERVES"), Whole(Trade.Total(units, price)))
-  else
-    card.refused, card.result = true, L("WHY_storage")
-  end
-  Action(card, "PUBLISH", room >= 1, function()
-    local done, reason = Deals.Order(item.place, item.business, item.slot, resource, units, price)
-    Done(done, reason, L("PUBLISHED"))
-  end)
-  Action(card, "REMOVE", open, function()
-    local done, reason = Deals.Order(item.place, item.business, item.slot, resource, 0, 0)
-    Done(done, reason, L("REMOVED"))
-  end)
-end
-
--- The character's own price for what its mine, farm or forest holds.
-function cards.ownoffer(card, item)
-  if not UH.Owner.Get(item.place, item.business) then return false end
-  local offer = Deal(item)
-  local best, where = Deals.BestPrice(item.resource)
-  local others = {}
-  for _, price in ipairs(Deals.OtherPrices(item.resource)) do
-    if #others < 4 then others[#others + 1] = string.format(L("CROWNS_HELD"), Money(price)) end
-  end
-  card.lines = {
-    where and string.format(L("BEST_PRICE"), string.format("%.2f", best), (Kit.Place(where))) or "",
-    string.format(L("OTHER_PRICES"), #others > 0 and table.concat(others, ", ") or "-"),
-    (Status(item)),
-  }
-  local open = offer and offer.price > 0
-  local price = Field(card, "price", "PRICE_EACH", PRICE, 1,
-    Trade.MaxPrice(UH.Network.Zone(item.place), item.resource),
-    open and offer.price or Trade.Advised(best), Money)
-  Action(card, "PUBLISH", true, function()
-    local done, reason = Deals.Offer(item.place, item.resource, price)
-    Done(done, reason, L("PUBLISHED"))
-  end)
-  Action(card, "REMOVE", open, function()
-    local done, reason = Deals.Offer(item.place, item.resource, 0)
-    Done(done, reason, L("REMOVED"))
-  end)
-end
-
--- Another player's order: deliver to it in its settlement.
-function cards.order(card, item)
-  local order = Deal(item)
-  if not order or order.left < 1 then return false end
-  item.resource = order.resource
-  local here = UH.Market.Here() == item.place
-  card.lines = { (Status(item)), string.format(L("BUYER"), item.owner),
-    string.format(L(here and "DELIVER_HERE" or "DELIVER_TO"), (Kit.Place(item.place))) }
-  local carried = UH.Purse.Get(item.resource) or 0
-  local units = Field(card, "units", "QTY", QUANTITY, 1, order.left, carried)
-  local quote, reason = Deals.QuoteDelivery(item.place, item.owner, item.business, item.slot, units)
-  card.result = quote and string.format(L("RECEIVE"), Whole(quote.net), Whole(quote.tax)) or Kit.Reason(reason)
-  card.refused = not quote
-  Action(card, "DELIVER", quote ~= nil and here, function()
-    local done, why = Deals.Deliver(item.place, item.owner, item.business, item.slot, quote)
-    Done(done, why, done and string.format(L("DELIVERED_ORDER"), Whole(done.quantity), L(done.resource),
-      Whole(done.net), Whole(done.tax)))
-  end)
-end
-
--- Another player's goods: buy them on the spot.
-function cards.offer(card, item)
-  local offer, state = Deal(item)
-  if not offer or offer.price < 1 then return false end
-  local here = UH.Owner.IsHere(item.place, item.business)
-  card.lines = { (Status(item)), string.format(L("SELLER"), item.owner),
-    string.format(L(here and "BUY_HERE" or "BUY_AT"), At(item.business, item.place)) }
-  local free = Trade.Free(state, item.owner, item.resource, Stock(item, state))
-  local units = Field(card, "units", "QTY", QUANTITY, 1, math.max(1, free), math.min(free, 100))
-  local quote, reason = Deals.QuoteBuy(item.place, item.owner, item.resource, units)
-  card.result = quote and string.format(L("YOU_PAY"), Whole(quote.quantity), Whole(quote.total))
-    or Kit.Reason(reason)
-  card.refused = not quote
-  Action(card, "BUY_GOODS", quote ~= nil and here, function()
-    local done, why = Deals.Buy(item.place, item.owner, item.resource, quote)
-    Done(done, why, done and string.format(L("BOUGHT_GOODS"), Whole(done.quantity), L(item.resource), Whole(done.total)))
-  end)
 end
 
 -- Views ----------------------------------------------------------------------------
@@ -361,17 +221,15 @@ local function FillOwn(row)
 end
 
 local function WriteOwn(row, item)
-  local deal, state = Deal(item)
-  local text, color = Status(item)
+  local deal = Deal(item)
+  local text, color, waits = Status(item)
   local open = item.type == "order" and deal and deal.left >= 1 or item.type == "offer" and deal and deal.price > 0
     or item.type == "haul" and Trade.Haul(deal, UH.Network.Now()) ~= "closed"
-  -- Paid less than the settlement pays, the order brings nothing: its owner has something to do.
-  local waits = item.type == "order" and open and not Trade.Open(deal, UH.Price.Unit(state.settlement, deal.resource))
   Skin.Apply(row.icon, item.type == "offer" and item.resource or open and deal.resource
     or item.type == "order" and "Orders" or "Transport")
   row.name:SetText(Name(item))
   row.status:SetText(text)
-  Kit.Color(row.status, waits and Kit.ORANGE or color)
+  Kit.Color(row.status, waits and Kit.ORANGE or color)   -- its owner has something to do
   local carried = item.type == "haul" and Trade.Haul(deal, UH.Network.Now()) == "carried"
   Kit.Label(row.act, L(carried and "VIEW" or open and "HAUL_CHANGE" or "PUBLISH"))
   row.Mark(open and "Normal" or "Pending")
@@ -433,53 +291,6 @@ local function BuildList(view)
   list.empty = Middle(list, Kit.WIDTH / 2, -220)
   list.more = Middle(list, Kit.WIDTH / 2, -238, "CENTER", Kit.IVORY)
   list.go = Kit.Button(list, (Kit.WIDTH - 240) / 2, -254, 240, L("SEE_SETTLEMENTS"), function() Window.Open("prices") end, true, 34)
-end
-
-local RefreshCard
-
-local function BuildCard(view)
-  card = Kit.Panel(view, 0, 0, Kit.WIDTH, Kit.HEIGHT)
-  Kit.Button(card, 12, -5, 140, L("BACK"), function() Choose(nil) end, false, 26)
-  card.lines = {}
-  for index = 1, 3 do card.lines[index] = Middle(card, 52, -52 - (index - 1) * 18, "LEFT", Kit.IVORY) end
-  Kit.Line(card, 12, -102, Kit.WIDTH - 24)
-  card.fields = {}
-  local steps = 4 * STEP + 3 * 8
-  local left = Kit.WIDTH - 12 - steps
-  for index = 1, 4 do
-    local y = -FIELDS - (index - 1) * FIELD
-    local row = { text = Middle(card, 52, y - 15, "LEFT"), buttons = {} }
-    for column = 1, 4 do
-      local button
-      button = Kit.Button(card, left + (column - 1) * (STEP + 8), y, STEP, "", function()
-        if not button.key then return end
-        values[button.key] = math.max(button.low, math.min(button.high, values[button.key] + button.step))
-        Window.note = nil
-        Window.Refresh()
-      end)
-      row.buttons[column] = button
-    end
-    -- While it slides, only the card is written again.
-    row.slider = Kit.Slider(card, left, y - 38, steps, function(value)
-      if not row.key then return end
-      values[row.key] = value
-      Window.note = nil
-      if not RefreshCard() then Window.Refresh() end
-    end)
-    card.fields[index] = row
-  end
-  card.result = Middle(card, Kit.WIDTH / 2, -384)
-  -- The first action, in gold, stands on the right as the one of a sale does; alone, in the middle.
-  card.actions = {}
-  for index = 1, 2 do
-    local button
-    button = Kit.Button(card, Kit.WIDTH / 2 + (index == 1 and 4 or -204), -400, 200, "", function()
-      if not button.run then return end
-      button.run()
-      Window.Refresh()
-    end, index == 1, 34)
-    card.actions[index] = button
-  end
 end
 
 -- What the others offer, by view: the buyers and the sellers by resource, the best price
@@ -620,58 +431,21 @@ local function RefreshList()
 end
 
 -- Returns false when the entry is no longer there.
-function RefreshCard()
+local function RefreshCard()
   local item = selected
   if item.type ~= "mission" and not UH.Network.State(item.place) then return false end
   local own = item.type ~= "mission" and item.owner == (UH.Core() and UH.Core().Me())
-  local form = own and item.type == "haul"
-  local carry = not own and (item.type == "haul" or item.type == "mission")
-  Kit.Shown(card, not form and not carry)
-  Kit.Shown(haul, form)
-  Kit.Shown(contract, carry)
-  if form then return Window.Haul.Refresh(item, values, Name(item)) end
-  if carry then return Window.Contract.Refresh(item) end
-  local spec = { lines = {}, fields = {}, actions = {} }
-  if cards[(own and "own" or "") .. item.type](spec, item) == false then return false end
-  if selected ~= item then return RefreshCard() end
-  card.title:SetText(Name(item))
-  for index, text in ipairs(card.lines) do text:SetText(spec.lines[index] or "") end
-  for index, row in ipairs(card.fields) do
-    local field = spec.fields[index]
-    row.text:SetText(field and field.text or "")
-    for column, button in ipairs(row.buttons) do
-      local step = field and field.kind.steps[column]
-      button.key = step and field.key or nil
-      if step then
-        button.step, button.low, button.high = step, field.low, field.high
-        Kit.Label(button, field.kind.names[column])
-      end
-      Kit.Shown(button, step and true or false)
-    end
-    -- A number to choose, not one of a list.
-    local number = field and field.kind ~= CHOICE
-    row.key = number and field.key or nil
-    Kit.Shown(row.slider, number)
-    if number then row.slider.Set(field.low, field.high, values[field.key]) end
+  local move = item.type == "haul" or item.type == "mission"
+  Kit.Shown(deal, not move)
+  Kit.Shown(haul, move and own)
+  Kit.Shown(contract, move and not own)
+  if not move then
+    local text, color, waits
+    if own then text, color, waits = Status(item) end
+    return Window.Deal.Refresh(item, values, own and { text = text, waits = waits } or nil)
   end
-  card.result:SetText(spec.result or "")
-  Kit.Color(card.result, spec.refused and Kit.RED or Kit.WHITE)
-  for index, button in ipairs(card.actions) do
-    local action = spec.actions[index]
-    button.run = action and action.run
-    if action then
-      Kit.Label(button, action.label)
-      Kit.Enabled(button, action.on and true or false)
-    end
-    Kit.Shown(button, action ~= nil)
-  end
-  local first, x = card.actions[1], spec.actions[2] and Kit.WIDTH / 2 + 4 or (Kit.WIDTH - 200) / 2
-  if first.x ~= x then
-    first:ClearAllPoints()
-    first:SetPoint("TOPLEFT", card, "TOPLEFT", x, -400)
-    first.x = first:IsVisible() and x or nil   -- as for the list
-  end
-  return true
+  if own then return Window.Haul.Refresh(item, values, Name(item)) end
+  return Window.Contract.Refresh(item)
 end
 
 Window.Page({
@@ -680,7 +454,7 @@ Window.Page({
   icon = "Trade",
   Build = function(view)
     BuildList(view)
-    BuildCard(view)
+    deal = Window.Deal.Build(view, function() Choose(nil) end)
     haul = Window.Haul.Build(view, function() Choose(nil) end)
     contract = Window.Contract.Build(view, function() Choose(nil) end, Choose)
   end,
@@ -695,7 +469,7 @@ Window.Page({
     if selected and not RefreshCard() then selected = nil end
     Kit.Shown(list, not selected)
     if selected then return end
-    card:Hide()
+    deal:Hide()
     haul:Hide()
     contract:Hide()
     RefreshList()

@@ -1,6 +1,6 @@
 local UH = UnrealHomefront
 local L, Trade, Deals, Skin, Window = UH.L, UH.Trade, UH.Deals, UH.Skin, UH.Window
-local Kit = Window.Kit
+local Kit, Card = Window.Kit, Window.Card
 local Middle, Whole = Kit.Middle, Kit.Whole
 
 -- One of the character's own transport orders, a card of the trade page: what to send and
@@ -14,8 +14,6 @@ local LEFT, RIGHT = 374, 356   -- 24 of margins, 16 between: 770
 local HEADS = TOP + 30         -- under the goods
 local ROW = 44
 local LIST = BOTTOM - HEADS - 24
-local STEP = (RIGHT - 3 * 8) / 4
-local STEPS = { -100, -10, 10, 100 }
 local GOODS = { "Gold", "Iron", "Food", "Wood" }
 local SMALL = "GameFontHighlightSmall"
 
@@ -50,26 +48,15 @@ local function Change(key, value)
   Window.Refresh()
 end
 
--- A number to choose: what it is, four buttons and a slider. Name() is where it is kept.
-local function Number(parent, y, Name)
-  local number = { text = Middle(parent, 0, y - 9, "LEFT") }
-  for index, step in ipairs(STEPS) do
-    Kit.Button(parent, (index - 1) * (STEP + 8), y - 22, STEP, (step > 0 and "+" or "") .. step, function()
-      Change(Name(), Clamp(number.value + step, 1, number.most))
-    end)
-  end
-  -- While it slides, only the card is written again.
-  number.slider = Kit.Slider(parent, 0, y - 60, RIGHT, function(value)
+-- Name() is where a number is kept.
+local function Kept(Name)
+  return function(value, slides)
+    if not slides then return Change(Name(), value) end
+    -- While it slides, only the card is written again.
     chosen[Name()] = value
     Window.note = nil
     if not Haul.Refresh(current, chosen) then Window.Refresh() end
-  end)
-  function number.Set(text, value, most)
-    number.value, number.most = value, most
-    number.text:SetText(text)
-    number.slider.Set(1, most, value)
   end
-  return number
 end
 
 -- A place where the goods can go, made the first time it is needed.
@@ -87,11 +74,6 @@ local function Place(index)
   row.detail = Middle(row, 48, -(ROW / 2 + 8), "LEFT", nil, SMALL)
   form.rows[index] = row
   return row
-end
-
-local function Done(done, reason, text)
-  if done then Window.Say(text) else Window.note = Kit.Reason(reason) end
-  Window.Refresh()
 end
 
 local function BuildForm()
@@ -116,8 +98,8 @@ local function BuildForm()
   local x = 12 + LEFT + 16
   local side = Kit.View(form, x, 0, RIGHT, Kit.HEIGHT)
   form.side = side
-  form.units = Number(side, -TOP, function() return "units" .. shown.resource end)
-  form.reward = Number(side, -TOP - 96, function() return "reward" end)
+  form.units = Card.Number(side, 0, -TOP, RIGHT, Card.UNITS, Kept(function() return "units" .. shown.resource end))
+  form.reward = Card.Number(side, 0, -TOP - 96, RIGHT, Card.UNITS, Kept(function() return "reward" end))
   Kit.Line(side, 0, -TOP - 184, RIGHT)
   local y = -TOP - 192
   form.sale, form.saleIcon, form.saleName = Kit.Fact(side, "Coins", "", y, 28, RIGHT - Kit.OVER)
@@ -130,14 +112,7 @@ local function BuildForm()
   form.none = Middle(form, x + RIGHT / 2, -210, "CENTER", Kit.RED)
   form.noneMore = Middle(form, x + RIGHT / 2, -228, "CENTER", Kit.IVORY)
 
-  form.publish = Kit.Button(form, Kit.WIDTH / 2 + 4, -408, 200, "", function()
-    local done, reason = Deals.Haul(current.place, current.slot, shown.resource, shown.units, shown.reward, shown.to)
-    Done(done, reason, L("PUBLISHED"))
-  end, true, 34)
-  form.remove = Kit.Button(form, Kit.WIDTH / 2 - 204, -408, 200, L("REMOVE"), function()
-    local done, reason = Deals.Haul(current.place, current.slot, shown.resource, 0, 0, "")
-    Done(done, reason, L("REMOVED"))
-  end, false, 34)
+  form.actions = Card.Actions(form)
 end
 
 -- On its way: nothing to choose until it is over.
@@ -306,16 +281,20 @@ local function RefreshForm(own, haul)
       or math.min(Deals.Advised(current.place, to, resource, units), crowns)
     reward = Clamp(reward, 1, limit)
     short = reward - (haul and haul.reward or 0) > crowns
-    form.units.Set(string.format(L("QTY"), Amount(units, resource)), units, most)
-    form.reward.Set(string.format(L("REWARD_EACH"), Whole(reward)), reward, limit)
+    form.units.Set(string.format(L("QTY"), Amount(units, resource)), units, 1, most)
+    form.reward.Set(string.format(L("REWARD_EACH"), Whole(reward)), reward, 1, limit)
     RefreshResult(resource, units, reward, to, short)
   end
   shown.resource, shown.units, shown.reward, shown.to = resource, units, reward, to
 
   local changed = not same or haul.units ~= units or haul.reward ~= reward or haul.to ~= to
-  Kit.Label(form.publish, L(haul and "HAUL_CHANGE" or "PUBLISH"))
-  Kit.Enabled(form.publish, ready and not short and changed)
-  Kit.Shown(form.remove, haul)
+  form.actions.Set({ text = L(haul and "HAUL_CHANGE" or "PUBLISH"), run = ready and not short and changed and function()
+    local done, reason = Deals.Haul(current.place, current.slot, resource, units, reward, to)
+    Card.Done(done, reason, L("PUBLISHED"))
+  end or nil }, haul and { text = L("REMOVE"), run = function()
+    local done, reason = Deals.Haul(current.place, current.slot, resource, 0, 0, "")
+    Card.Done(done, reason, L("REMOVED"))
+  end } or nil)
 end
 
 -- choices: what the player has chosen for this entry, empty at first. Returns false when the

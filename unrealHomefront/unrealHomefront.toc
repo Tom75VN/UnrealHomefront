@@ -80,8 +80,10 @@ ui\letters.lua
 ui\home.lua
 ui\settlement.lua
 ui\business.lua
+ui\card.lua
 ui\haul.lua
 ui\contract.lua
+ui\deal.lua
 ui\late.lua
 ui\trade.lua
 ui\rank.lua

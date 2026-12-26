@@ -65,14 +65,16 @@ end
 
 -- The same for a picture that fills the texture, whose size is set: what is too high
 -- is cut above and below, so that it is never stretched. sides: cut what is too wide
--- on the left and the right too, for a place much higher than the picture.
+-- on the left and the right too, for a place much higher than the picture; "left": all of
+-- it on the left, for a picture whose subject is on the right (ui/card.lua).
 function Skin.Cover(texture, name, sides)
   if shown[texture] == name then return end
   shown[texture] = name
   local piece = UH.Textures[name]
   local cut = math.max(0, piece.h - piece.w * texture:GetHeight() / texture:GetWidth()) / 2
-  local side = sides and math.max(0, piece.w - piece.h * texture:GetWidth() / texture:GetHeight()) / 2 or 0
-  Cut(texture, piece, side, piece.w - side, cut, piece.h - cut)
+  local wide = sides and math.max(0, piece.w - piece.h * texture:GetWidth() / texture:GetHeight()) or 0
+  local left = sides == "left" and wide or wide / 2
+  Cut(texture, piece, left, piece.w - wide + left, cut, piece.h - cut)
 end
 
 function Skin.Icon(parent, name, x, y, width, height, layer)
