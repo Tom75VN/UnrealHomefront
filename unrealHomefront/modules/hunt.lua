@@ -108,6 +108,7 @@ local function Finish(hunt)
   local reward = hunt.paid * H.crowns
   UH.Character().hunt = nil
   UH.Guide.Hunted()
+  UH.Refugees.Hunted()
   if reward > 0 then UH.Purse.Gain("Crowns", reward, L("FROM_HUNT")) end
   UH.Window.Say(string.format(L("HUNT_DONE"), UH.Window.Kit.Whole(reward), UH.Settings.security.perMission))
 end

@@ -38,7 +38,7 @@ local function Give(points)
   if not character or points <= 0 then return end
   local before = Score.Get()
   character.score = min(MOST, before + points)
-  UH.Run("float", UH.Float, "Rankings", character.score - before)
+  UH.Run("float", UH.Float, "Score", character.score - before)
 end
 
 -- Units gathered by hand.
@@ -80,7 +80,10 @@ local function Gathering()
   if last and last.id == id and last.resource == resource then
     local gained = amount - last.amount
     -- A larger step is not gathering: a delivery, or the save of another device.
-    if gained > 0 and gained <= S.score.gatherCap then Score.Add(gained) end
+    if gained > 0 and gained <= S.score.gatherCap then
+      Score.Add(gained)
+      UH.Refugees.Gathered(id, gained)
+    end
   end
   last = { id = id, resource = resource, amount = amount }
 end
@@ -159,6 +162,13 @@ local function Publish()
   if UH.Network.Act({ kind = "K", place = Trade.RANK, faction = side, score = score, fortune = fortune }) then
     character.rank = { score = score, fortune = fortune, side = side, at = now }
   end
+end
+
+-- "A" or "H" for a player of the rankings, nil when not known.
+function Score.Faction(name)
+  local deals = Shared()
+  local deal = deals and deals[name .. ",score"]
+  return deal and Trade.SIDES[deal.faction].faction
 end
 
 -- The characters of both factions, the first first: { name, value, faction, class,

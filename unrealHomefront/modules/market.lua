@@ -209,8 +209,7 @@ function Market.Growth(settlement)
       missing = short >= 0 and math.floor(short) + 1 or 0 }
   end
   if settlement.population >= settlement.housing then
-    local upkeep = Price.Need(settlement, "Materials") * S.limitDays.Materials
-    growth.homes = math.max(0, math.ceil(upkeep + S.materialsPerPlace - settlement.stock.Materials))
+    growth.homes = math.max(0, math.ceil(S.materialsPerPlace - settlement.stock.Materials))
   end
   return growth
 end
@@ -243,45 +242,51 @@ end
 -- What the character can sell there: what it carries, or for Materials and
 -- Tools what its own workshop or forge of that settlement holds. nil when it
 -- is not known.
-function Market.Held(id, resource)
+function Market.Held(id, resource, stock)
   local maker = UH.Business.MAKER[resource]
   if not maker then return (UH.Purse.Get(resource)) end
+  local carried = not stock and UH.Purse.Get(resource) or 0
+  if carried >= 1 then return carried end
   local own = UH.Owner.Get(id, maker)
-  return own and math.max(0, UH.Round.Whole(own.business.stock[resource])) or nil
+  -- What is set aside for a transport is not there to be sold.
+  if own then return UH.Trade.Free(UH.Network.State(id), own.business.author, resource, own.business.stock[resource]), true end
+  return nil
 end
 
 -- What the character would receive for up to quantity (rules/sale.lua), or nil
 -- and why, "loading" included.
-function Market.Quote(id, resource, quantity)
+function Market.Quote(id, resource, quantity, stock)
   local settlement = Market.State(id)
   if not settlement or not UH.Character() then return nil, "loading" end
-  return Sale.Quote(settlement, resource, math.min(quantity, Market.Held(id, resource) or 0),
+  return Sale.Quote(settlement, resource, math.min(quantity, Market.Held(id, resource, stock) or 0),
     Money.Day(UH.Network.Now()), UH.Purse.TaxOwed())
 end
 
 -- Whether the settlement would buy any of what the character can sell there now.
-function Market.Buys(id, resource)
-  return Market.Quote(id, resource, UH.Settings.ledger.maxUnits) ~= nil
+function Market.Buys(id, resource, stock)
+  return Market.Quote(id, resource, UH.Settings.ledger.maxUnits, stock) ~= nil
 end
 
 -- Sells exactly the quote the player confirmed. Returns the quote, or nil and why:
 -- a reason of Market.Quote or Network.Act, "away" (not in this settlement) or
 -- "changed" (another sale came first). Nothing is taken then. business: "forge" or
 -- "workshop" when the Iron or Wood is for that public installation alone, or nil.
-function Market.Sell(id, resource, shown, business)
+function Market.Sell(id, resource, shown, business, stock)
   if Market.Here() ~= id then return nil, "away" end
-  local quote, reason = Market.Quote(id, resource, shown.quantity)
+  local quote, reason = Market.Quote(id, resource, shown.quantity, stock)
   if not quote then return nil, reason end
   if quote.quantity ~= shown.quantity or quote.net ~= shown.net then return nil, "changed" end
+  local product = UH.Business.MAKER[resource]
+  local made = select(2, Market.Held(id, resource, stock))   -- out of the business, not of what is carried
   local recorded
-  recorded, reason = UH.Network.Act({ kind = business and "W" or "S", place = id, business = business, resource = resource,
+  recorded, reason = UH.Network.Act({ kind = business and "W" or product and not made and "R" or "S", place = id, business = business, resource = resource,
     quantity = quote.quantity, total = quote.total })
   if not recorded then return nil, reason end
-  -- A product leaves the stock of the business with the recorded line itself.
-  if not UH.Business.MAKER[resource] then
+  -- A product of the business leaves its stock with the recorded line itself.
+  if not made then
     local held = UH.Purse.Get(resource)
     if not UH.Purse.Spend(resource, quote.quantity) then return nil, "changed" end
-    UH.Score.Sold(resource, quote.quantity, held)
+    if not product then UH.Score.Sold(resource, quote.quantity, held) end
   end
   UH.Purse.Gain("Crowns", quote.net, UH.L("FROM_SALE"))
   UH.Purse.OweTax(quote.carry)

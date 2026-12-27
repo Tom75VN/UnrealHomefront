@@ -10,7 +10,7 @@ local Contract = {}
 Window.Contract = Contract
 
 local card, load, deliver, actions
-local money, facts = {}, {}
+local total, facts = nil, {}
 
 -- back: returns to the list; open(item): shows another entry.
 function Contract.Build(view, back, open)
@@ -21,9 +21,8 @@ function Contract.Build(view, back, open)
   load, deliver = Card.Place(left), Card.Place(right)
   Skin.Icon(card, "TrendStable", (Kit.WIDTH - 24) / 2, -Card.TOP - (Card.HIGH - 24) / 2, 24)
   Kit.Line(card, 12, 8 - Card.FACTS, Kit.WIDTH - 24)
-  for index = 1, 3 do
-    money[index], facts[index] = Card.Fact(left, index, true, index == 3), Card.Fact(right, index, false, index == 3)
-  end
+  total = Card.Total(left)
+  for index = 1, 3 do facts[index] = Card.Fact(right, index) end
   Card.Info(card):SetText(L("HAUL_RULE"))
   actions = Card.Actions(card)
   return card
@@ -40,16 +39,16 @@ local function Describe(haul, place, author, minutes, mission)
   load.Set({ picture = side .. Kit.ICONS[business], sides = "left", icon = Kit.ICONS[business], label = L("HAUL_LOAD"),
     name = L(business) .. " - " .. (Kit.Place(place)), detail = L(mission and haul.loaded and "LOADED" or "HAUL_ANY"),
     here = atLoad }, mission and (haul.loaded and "done" or "now"))
-  deliver.Set({ picture = UH.Textures[town] and town or side, icon = into and Kit.ICONS[into] or "Settlements",
+  deliver.Set({ picture = UH.Textures[town] and town or side, sides = true, icon = into and Kit.ICONS[into] or "Settlements",
     label = L("HAUL_DELIVER"), name = Kit.Destination(haul.to), detail = settlement and select(2, Kit.Place(town)) or "",
     here = atEnd }, mission and haul.loaded and "now")
 
   local tax = UH.Money.Tax(haul.reward, UH.Purse.TaxOwed())
-  money[1].Set("Coins", L("HAUL_REWARD"), Crowns(Whole(haul.reward)))
-  money[2].Set("Maintenance", string.format(L("HAUL_TAX"), UH.Settings.money.taxPercent), Crowns(Whole(0 - tax)))
-  money[3].Set("Crowns", L("HEAD_GET"), Crowns("+" .. Whole(haul.reward - tax)), Kit.GREEN)
+  total.Set(L("HEAD_GET"), Whole(haul.reward - tax))
+  total.Explain(1, L("HAUL_REWARD"), Crowns(Whole(haul.reward)))
+  total.Explain(2, string.format(L("HAUL_TAX"), UH.Settings.money.taxPercent), Crowns(Whole(0 - tax)))
   facts[1].Set(haul.resource, L("HAUL_GOODS"), Whole(haul.units) .. " " .. L(haul.resource))
-  facts[2].Set("Orders", L("HAUL_OWNER"), author)
+  facts[2].Set("Orders", L("HAUL_OWNER"), author or "-")
   facts[3].Set("Transport", L(mission and "HAUL_REMAINS" or "HAUL_LIMIT"), string.format(L("MINUTES"), minutes),
     mission and minutes <= 10 and Kit.RED)
   return atLoad, atEnd

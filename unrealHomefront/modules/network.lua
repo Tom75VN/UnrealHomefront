@@ -85,6 +85,27 @@ function Network.State(place)
   return entry.state
 end
 
+-- The inhabitants of a settlement now and at an earlier hour of the seven days the ledger
+-- covers, as they were last counted, then whether that is still right; nil when they never
+-- were. count: counts them if needed, a whole week each time.
+local people = {}
+function Network.People(place, from, count)
+  local current = Current()
+  if not current or not current.ledger then return nil end
+  local version, hour = current:Version(place), current:Hour(place, time())
+  local entry = people[place]
+  if entry and (entry.sync ~= current or entry.from ~= from) then entry = nil end
+  local same = entry and entry.version == version
+  if count and not (same and entry.hour == hour) then
+    local before = same and entry.before or UH.Ledger.State(current.ledger, World(), place, from).settlement.population
+    entry = { sync = current, from = from, version = version, hour = hour, before = before,
+      now = Network.State(place).settlement.population }
+    people[place], same = entry, true
+  end
+  if not entry then return nil end
+  return entry.now, entry.before, same and entry.hour == hour
+end
+
 -- The places where the character has, or had this week, a business.
 function Network.Places()
   local current, me = Current(), UH.Core() and UH.Core().Me()

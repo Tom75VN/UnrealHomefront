@@ -42,12 +42,20 @@ function UH.StatusLines()
     local hunt = UH.Hunt.Current()
     Line("hunting mission: %s; %s finished today", hunt and string.format("%s, %d killed, %d not grey", hunt.place,
       hunt.kills, hunt.paid) or "none", tostring(UH.Hunt.Today()))
+    for _, id in ipairs(UH.Market.List()) do
+      local tavern = UH.Party.State(id)
+      if tavern and (tavern.food > 0 or tavern.left) then
+        Line("tavern of %s: %s, %d / %d Food, %d min left", id, tavern.phase, tavern.food, tavern.size, (tavern.left or 0) / 60)
+      end
+    end
+    Line("refugees: %d with the character, %d more to find today", UH.Refugees.Count(), UH.Refugees.Left())
     Line("instance: %s; last kill there: %s", UH.Kills.Instance() or "none", UH.Dungeon.latest or "none")
     local network = UH.Network.Status()
     Line("shared actions: %d, players heard: %d, clock %+d s%s", network.actions, network.players, network.correction,
       network.back and ", the date of this device went back" or "")
     Line("played elsewhere since the last time: %s; false actions put aside: %d", UH.Played.Status(), network.denied)
     Line("sync between devices: %s", UH.Web.Status())
+    Line("players online: %s", UH.Online.Status(GetTime()))
     Line("lines: %d sent, %d received, %d not understood, %d waiting", network.sent, network.received, network.ignored,
       network.waiting)
   end

@@ -44,6 +44,19 @@ function UH.Connect()
   if core then core.Connect(PREFIX) end
 end
 
+-- Asks the server who is in the channel, for UH.Online; false when the character is not there.
+function UH.AskMembers()
+  if not UH.Connected() or type(ListChannelByName) ~= "function" then return false end
+  ListChannelByName(CHANNEL)
+  return true
+end
+
+-- 1 text, 4 "7. Homefront", 9 "Homefront".
+UH.On("CHAT_MSG_CHANNEL_LIST", function(text, _, _, numbered, _, _, _, _, bare)
+  local name = type(bare) == "string" and bare ~= "" and bare or string.match(tostring(numbered), "^%d+%.%s*(.+)$")
+  if name and string.lower(name) == string.lower(CHANNEL) then UH.Online.Listed(text, GetTime()) end
+end)
+
 -- As soon as Core is loaded, before the character is known: from then on the channel is
 -- kept out of the chat. Core may load after this file.
 local function Listen()

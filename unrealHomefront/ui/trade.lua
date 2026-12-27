@@ -8,20 +8,36 @@ local Middle, Whole = Kit.Middle, Kit.Whole
 -- (ui/deal.lua), a transport of the character's own (ui/haul.lua) or one to carry (ui/contract.lua).
 local HEAD, BAND = 36, 44       -- the head of the panel; the transport under way, when there is one
 local DEAL, ENTRY = 36, 44      -- a buyer or a seller; a transport, or an entry of the character's own
-local WIDE = Kit.WIDTH - 24     -- a list and its bar
-local LINE = WIDE - 8 - Kit.SCROLL
 local ACT = 96                  -- the button that ends a line
--- Where the columns of a line end: 4 from its edge, then 16 before the button.
-local MONEY = LINE - 4 - ACT - 16
-local PRICE_END, UNITS_END = MONEY - 130, MONEY - 240
--- Under the head, for buyers and sellers: 8 + 40 for the goods, then 24 for the heads.
+local WIDE, LINE                -- a list and its bar; a line
+local MONEY, PRICE_END, UNITS_END   -- where the columns of a line end
+local FROM, TAB = 176, 148          -- where the way of a transport starts; the width of a view
+-- Under the head, for buyers and sellers: 8 + 40 for the goods, then 24 for the heads; 48
+-- more for a second row of goods, three in each.
 local DEALS = 72
 -- What is left under the head for a list: to the box of 24 with 8 around it, or to the edge.
-local ROOM, OWN_ROOM = Kit.HEIGHT - HEAD - 8 - Kit.INFO - 8, Kit.HEIGHT - HEAD - 8
+local ROOM, OWN_ROOM
+
+-- Read when the page is made: a phone has its own size (ui/window_mobile.lua), and higher lines.
+local function Measure()
+  WIDE = Kit.WIDTH - 24
+  LINE = WIDE - 8 - Kit.SCROLL
+  MONEY = LINE - 4 - ACT - 16   -- 4 from its edge, then 16 before the button
+  PRICE_END, UNITS_END = MONEY - 130, MONEY - 240
+  OWN_ROOM = Kit.HEIGHT - HEAD - 8
+  ROOM = OWN_ROOM - Kit.INFO - 8
+  if Kit.Mobile() then
+    DEAL, ENTRY = 44, 48
+    -- A longer screen spreads the columns.
+    local share = Kit.WIDTH / 770
+    PRICE_END, UNITS_END = MONEY - math.floor(130 * share), MONEY - math.floor(240 * share)
+    FROM, TAB = math.floor(FROM * share), math.floor(TAB * share)
+  end
+end
 local SMALL = "GameFontHighlightSmall"
 local VIEWS = { "order", "offer", "haul", "own" }
 local TABS = { order = "BUYERS", offer = "SELLERS", haul = "TRANSPORTS", own = "OWN_DEALS" }
-local GOODS = { order = { "Iron", "Wood", "Supplies" }, offer = { "Gold", "Iron", "Food", "Wood" } }
+local GOODS = { order = { "Iron", "Wood", "Supplies" }, offer = { "Gold", "Iron", "Food", "Wood", "Tools", "Materials" } }
 local NOTHING = { order = "NO_ORDER", offer = "NO_OFFER", haul = "NO_HAUL" }
 
 local list, deal, haul, contract
@@ -199,8 +215,8 @@ local function FillHaul(row)
   row.icon = Skin.Icon(row, nil, 8, -(ENTRY - 32) / 2, 32)
   row.name = Middle(row, 48, -(ENTRY / 2 - 7), "LEFT")
   row.owner = Middle(row, 48, -(ENTRY / 2 + 8), "LEFT", Kit.GREY, SMALL)
-  row.from = Middle(row, 176, -(ENTRY / 2 - 7), "LEFT")
-  row.to = Middle(row, 176, -(ENTRY / 2 + 8), "LEFT")
+  row.from = Middle(row, FROM, -(ENTRY / 2 - 7), "LEFT")
+  row.to = Middle(row, FROM, -(ENTRY / 2 + 8), "LEFT")
   row.reward = Middle(row, MONEY - Kit.OVER, -ENTRY / 2, "RIGHT", Kit.GREEN)
 end
 
@@ -238,23 +254,28 @@ end
 -- The goods to choose from, each with what is carried and its best price, then the heads.
 local function BuildDeals(view, kind)
   local goods = GOODS[kind]
-  local wide = (WIDE - (#goods - 1) * 8) / #goods
-  view.cells = {}
+  local wide = (WIDE - 2 * 8) / 3
+  local top = DEALS + (math.ceil(#goods / 3) - 1) * 48
+  view.cells, view.top = {}, top
   for index, name in ipairs(goods) do
-    local cell = Kit.Choice(view, 12 + (index - 1) * (wide + 8), "", function() Show(kind, name) end, wide, -8, 40)
+    local cell = Kit.Choice(view, 12 + (index - 1) % 3 * (wide + 8), "", function() Show(kind, name) end, wide,
+      -8 - math.floor((index - 1) / 3) * 48, 40)
     Skin.Icon(cell, name, 12, -8, 24)
-    Middle(cell, 44, -13, "LEFT"):SetText(L(name))
+    -- 60 from the edge of the panel, as the names of the lines.
+    Middle(cell, 48, -13, "LEFT"):SetText(L(name))
     cell.best = Middle(cell, wide - 8 - Kit.OVER, -13, "RIGHT")
-    cell.below = Middle(cell, 44, -28, "LEFT", Kit.IVORY, SMALL)
+    cell.below = Middle(cell, 48, -28, "LEFT", Kit.IVORY, SMALL)
     view.cells[name] = cell
   end
   local heads = kind == "order" and { "HEAD_BUYER", "HEAD_UNITS", "HEAD_GET" } or { "HEAD_SELLER", "STOCK", "HEAD_RESALE" }
-  Middle(view, 60, 12 - DEALS, "LEFT", Kit.IVORY, SMALL):SetText(L(heads[1]))
+  Middle(view, 60, 12 - top, "LEFT", Kit.IVORY, SMALL):SetText(L(heads[1]))
   for x, key in pairs({ [UNITS_END] = heads[2], [PRICE_END] = "PRICE", [MONEY] = heads[3] }) do
-    Middle(view, 12 + x, 12 - DEALS, "RIGHT", Kit.IVORY, SMALL):SetText(L(key))
+    local head = Middle(view, 12 + x, 12 - top, "RIGHT", Kit.IVORY, SMALL)
+    head:SetText(L(key))
+    if x == MONEY then Kit.Fit(head, MONEY - PRICE_END - 6) end
   end
-  Kit.Line(view, 12, 1 - DEALS, WIDE)
-  view.lines = Lines(view, DEALS, DEAL, FillDeal, WriteDeal)
+  Kit.Line(view, 12, 1 - top, WIDE)
+  view.lines = Lines(view, top, DEAL, FillDeal, WriteDeal)
 end
 
 -- The transport under way: what it is, where to go now, how long is left.
@@ -273,10 +294,12 @@ end
 
 local function BuildList(view)
   list = Kit.Panel(view, 0, 0, Kit.WIDTH, Kit.HEIGHT, "Trade", L("TRADE"))
+  local tabs = 4 * TAB + 3 * 8
+  Kit.Fit(list.title, Kit.WIDTH - 12 - tabs - 52 - 8)
   list.tabs, list.views = {}, {}
-  -- Four of 148 with 8 between them: 616, what is left of the title.
+  -- Four of 148 with 8 between them: 616, what is left of the title. As much of a longer screen.
   for index, name in ipairs(VIEWS) do
-    list.tabs[name] = Kit.Choice(list, Kit.WIDTH - 12 - 616 + (index - 1) * 156, L(TABS[name]), function() Show(name) end, 148)
+    list.tabs[name] = Kit.Choice(list, Kit.WIDTH - 12 - tabs + (index - 1) * (TAB + 8), L(TABS[name]), function() Show(name) end, TAB)
   end
   list.band = BuildBand()
   -- Goes down to leave its place to the transport: never higher than what is then left.
@@ -286,11 +309,12 @@ local function BuildList(view)
   BuildDeals(list.views.offer, "offer")
   list.views.haul.lines = Lines(list.views.haul, 0, ENTRY, FillHaul, WriteHaul)
   list.views.own.lines = Lines(list.views.own, 0, ENTRY, FillOwn, WriteOwn)
-  list.info = Kit.Info(list, 12, -Kit.HEIGHT + 8 + Kit.INFO, WIDE, 16, 40)
+  list.info = Kit.Info(list, 12, -Kit.HEIGHT + 8 + Kit.INFO, WIDE, 24, 48)   -- as the lines above
   -- Without any: what will be here, or how to get a business to offer something.
-  list.empty = Middle(list, Kit.WIDTH / 2, -220)
-  list.more = Middle(list, Kit.WIDTH / 2, -238, "CENTER", Kit.IVORY)
-  list.go = Kit.Button(list, (Kit.WIDTH - 240) / 2, -254, 240, L("SEE_SETTLEMENTS"), function() Window.Open("prices") end, true, 34)
+  local y = Kit.Mobile() and -math.floor((HEAD + Kit.HEIGHT - 63) / 2) or -220
+  list.empty = Middle(list, Kit.WIDTH / 2, y)
+  list.more = Middle(list, Kit.WIDTH / 2, y - 18, "CENTER", Kit.IVORY)
+  list.go = Kit.Button(list, (Kit.WIDTH - 240) / 2, y - 34, 240, L("SEE_SETTLEMENTS"), function() Window.Open("prices") end, true, 34)
 end
 
 -- What the others offer, by view: the buyers and the sellers by resource, the best price
@@ -412,7 +436,7 @@ local function RefreshList()
     note = list.where and string.format(L("BEST_PRICE"), string.format("%.2f", list.best),
       resource == "Gold" and L("EVERYWHERE") or (Kit.Place(list.where)))
   end
-  local room = (mode == "own" and OWN_ROOM or ROOM) - (mission and BAND or 0) - (GOODS[mode] and DEALS or 0)
+  local room = (mode == "own" and OWN_ROOM or ROOM) - (mission and BAND or 0) - (view.top or 0)
   view.lines.Set(items, room)
   rewind = nil
   Kit.Shown(list.info, note)
@@ -453,6 +477,8 @@ Window.Page({
   label = "TRADE",
   icon = "Trade",
   Build = function(view)
+    Measure()
+    Window.Card.Measure()
     BuildList(view)
     deal = Window.Deal.Build(view, function() Choose(nil) end)
     haul = Window.Haul.Build(view, function() Choose(nil) end)

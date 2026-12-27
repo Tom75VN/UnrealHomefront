@@ -6,10 +6,10 @@ local UH = UnrealHomefront
 -- latest share of the others to its own. Reading a share twice changes nothing,
 -- so nothing is ever counted double. The cloud only copies these texts.
 --
--- values = { crowns, iron, supplies, reserved = { [place] }, goods = { [resource] },
+-- values = { crowns, iron, supplies, tools, materials, refugees, reserved = { [place] }, goods = { [resource] },
 --   sales = { [place] = { paid, got } }, score, guide, welcomed,
 --   prices = { ["mine:EF"] }, captures = { campaign, places = { [id] } }, mission }
--- state = { s, n, peers = { [stream] = { n, crowns, iron, supplies, reserved, goods } },
+-- state = { s, n, peers = { [stream] = { n, crowns, iron, supplies, tools, materials, refugees, reserved, goods } },
 --   mission, at }: saved with the character.
 --
 -- Amounts are summed. got, the Crowns credited for sales others made, is not:
@@ -111,7 +111,7 @@ end
 
 -- Reports --------------------------------------------------------------------------
 
--- report = the shares (crowns, iron, supplies, reserved, goods), the registers (sales,
+-- report = the shares (crowns, iron, supplies, tools, materials, refugees, reserved, goods), the registers (sales,
 -- score, guide, welcomed, prices, captures), mission = { at, value }, day,
 -- states = { [name] = text } and lines = { text, ... }, the newest first;
 -- denied = { { mark, day }, ... }, the false actions in its name (rules/sync.lua);
@@ -130,6 +130,9 @@ function Cloud.Write(report)
   if whole(report.crowns) ~= 0 then put("c," .. number(report.crowns)) end
   if whole(report.iron) ~= 0 then put("i," .. number(report.iron)) end
   if whole(report.supplies) ~= 0 then put("d," .. number(report.supplies)) end
+  if whole(report.tools) ~= 0 then put("t," .. number(report.tools)) end
+  if whole(report.materials) ~= 0 then put("a," .. number(report.materials)) end
+  if whole(report.refugees) ~= 0 then put("f," .. number(report.refugees)) end
   local function amounts(source) return number(source.Gold) .. "," .. number(source.Wood) .. "," .. number(source.Food) end
   local function id(text) return (string.gsub(code(text), ",", "%%2C")) end
   for _, held in ipairs(report.records or {}) do
@@ -184,7 +187,7 @@ function Cloud.Read(text)
   local records = split(text, ";")
   local head = split(records[1] or "", ",")
   if head[1] ~= "H" or tonumber(head[2]) ~= Cloud.VERSION or #head ~= 3 then return nil end
-  local report = { day = positive(head[3]), crowns = 0, iron = 0, supplies = 0, reserved = {},
+  local report = { day = positive(head[3]), crowns = 0, iron = 0, supplies = 0, tools = 0, materials = 0, refugees = 0, reserved = {},
     goods = {}, sales = {}, score = 0, guide = 0, prices = {}, states = {}, lines = {}, records = {}, denied = {} }
   local entries = 0
   local function room()
@@ -204,6 +207,9 @@ function Cloud.Read(text)
       if kind == "c" then report.crowns = whole(parts[1])
       elseif kind == "i" then report.iron = whole(parts[1])
       elseif kind == "d" then report.supplies = whole(parts[1])
+      elseif kind == "t" then report.tools = whole(parts[1])
+      elseif kind == "a" then report.materials = whole(parts[1])
+      elseif kind == "f" then report.refugees = whole(parts[1])
       elseif kind == "n" and parts[13] and room() then
         local held = { id = decode(parts[1]), n = positive(parts[2]), Gold = whole(parts[3]),
           Wood = whole(parts[4]), Food = whole(parts[5]), linked = parts[6] == "1" or nil, claims = {} }
@@ -257,9 +263,11 @@ local function copy(source)
 end
 
 local function others(peers)
-  local sum = { crowns = 0, iron = 0, supplies = 0, reserved = {}, goods = {} }
+  local sum = { crowns = 0, iron = 0, supplies = 0, tools = 0, materials = 0, refugees = 0, reserved = {}, goods = {} }
   for _, peer in pairs(peers) do
     sum.crowns, sum.iron, sum.supplies = sum.crowns + peer.crowns, sum.iron + peer.iron, sum.supplies + peer.supplies
+    sum.tools, sum.materials = sum.tools + peer.tools, sum.materials + peer.materials
+    sum.refugees = sum.refugees + peer.refugees
     for place, amount in pairs(peer.reserved) do sum.reserved[place] = (sum.reserved[place] or 0) + amount end
     for resource, amount in pairs(peer.goods) do sum.goods[resource] = (sum.goods[resource] or 0) + amount end
   end
@@ -297,6 +305,9 @@ local function share(values, state)
     crowns = values.crowns - rest.crowns - credited(values.sales),
     iron = values.iron - rest.iron,
     supplies = whole(values.supplies) - rest.supplies,
+    tools = whole(values.tools) - rest.tools,
+    materials = whole(values.materials) - rest.materials,
+    refugees = whole(values.refugees) - rest.refugees,
     reserved = difference(values.reserved, rest.reserved),
     goods = difference(values.goods, rest.goods),
   }
@@ -339,6 +350,7 @@ local function clean(state)
         and count < Cloud.MAX_STREAMS then
       count = count + 1
       peers[stream] = { n = positive(peer.n), crowns = whole(peer.crowns), iron = whole(peer.iron), supplies = whole(peer.supplies),
+        tools = whole(peer.tools), materials = whole(peer.materials), refugees = whole(peer.refugees),
         reserved = copy(peer.reserved), goods = copy(peer.goods) }
     end
   end
@@ -365,7 +377,8 @@ function Cloud.Apply(values, state, rows, now)
     if row.s == state.s and row.n > state.n then
       local report = row.report
       state.n = row.n
-      own = { crowns = report.crowns, iron = report.iron, supplies = report.supplies, reserved = copy(report.reserved),
+      own = { crowns = report.crowns, iron = report.iron, supplies = report.supplies, tools = report.tools,
+        materials = report.materials, refugees = report.refugees, reserved = copy(report.reserved),
         goods = copy(report.goods) }
       keep(values, state, report)
       fresh[#fresh + 1] = report
@@ -377,6 +390,7 @@ function Cloud.Apply(values, state, rows, now)
       if not peer then count = count + 1 end
       local report = row.report
       state.peers[row.s] = { n = row.n, crowns = report.crowns, iron = report.iron, supplies = report.supplies,
+        tools = report.tools, materials = report.materials, refugees = report.refugees,
         reserved = copy(report.reserved), goods = copy(report.goods) }
       keep(values, state, report)
       fresh[#fresh + 1] = report
@@ -386,6 +400,8 @@ function Cloud.Apply(values, state, rows, now)
   values.crowns = own.crowns + rest.crowns + credited(values.sales)
   values.iron = own.iron + rest.iron
   values.supplies = own.supplies + rest.supplies
+  values.tools, values.materials = own.tools + rest.tools, own.materials + rest.materials
+  values.refugees = own.refugees + rest.refugees
   values.reserved = sum(own.reserved, rest.reserved)
   values.goods = sum(own.goods, rest.goods)
   -- Two devices gave back the same Crowns: they were never there twice.
@@ -405,7 +421,8 @@ end
 function Cloud.Report(values, state, day, states, lines, denied)
   local own = share(values, state)
   return {
-    day = day, crowns = own.crowns, iron = own.iron, supplies = own.supplies, reserved = own.reserved, goods = own.goods,
+    day = day, crowns = own.crowns, iron = own.iron, supplies = own.supplies, tools = own.tools, materials = own.materials,
+    refugees = own.refugees, reserved = own.reserved, goods = own.goods,
     sales = values.sales, score = values.score, guide = values.guide, welcomed = values.welcomed,
     prices = values.prices, captures = values.captures, mission = { at = state.at, value = values.mission }, states = states, lines = lines,
     records = values.records, denied = denied,

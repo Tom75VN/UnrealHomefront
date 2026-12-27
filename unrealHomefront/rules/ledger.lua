@@ -2,7 +2,7 @@ local UH = UnrealHomefront
 local S = UH.Settings
 local L = S.ledger
 local Round, Money, Price, Settlement, Business = UH.Round, UH.Money, UH.Price, UH.Settlement, UH.Business
-local Trade, Security = UH.Trade, UH.Security
+local Trade, Security, Tavern = UH.Trade, UH.Security, UH.Tavern
 
 -- The actions shared between players, and the state every player computes from
 -- them (UnrealHomefront-reseau.md).
@@ -28,10 +28,13 @@ UH.Ledger = Ledger
 local FIELDS = {
   S = { "resource", "quantity", "total" },     -- sale to the settlement, total before tax
   W = { "business", "resource", "quantity", "total" },  -- the same, for its public forge or workshop alone
+  R = { "resource", "quantity", "total" },     -- the same, of Tools or Materials that were carried
   O = { "business", "faction" },               -- purchase of a business
   P = { "business" },                          -- one week of upkeep
   T = { "business", "resource", "quantity" },  -- owner takes its production
   D = { "business", "resource", "quantity" },  -- owner deposits in its workshop or forge
+  I = { "units" },                             -- refugees brought to the settlement
+  Y = { "quantity" },                          -- Food sold to its Tavern, at the only price it has
 }
 for kind, fields in pairs(Trade.LINES) do FIELDS[kind] = fields end
 local NUMBER = { stamp = true, quantity = true, total = true, units = true, price = true, reward = true,
@@ -75,8 +78,11 @@ local function possible(world, line)
   local town, zone = world.settlements[line.place], world.zones[line.place]
   if line.quantity and (line.quantity < 1 or line.quantity > L.maxUnits) then return false end
   if Trade.LINES[line.kind] then return Trade.Possible(world, line) end
-  if line.kind == "S" or line.kind == "W" then
+  if line.kind == "I" then return town ~= nil and line.units >= 1 and line.units <= S.refugees.carryLimit end
+  if line.kind == "Y" then return town ~= nil and Tavern.Total(town, line.quantity) >= 1 end
+  if line.kind == "S" or line.kind == "W" or line.kind == "R" then
     if not town or line.kind == "W" and not Settlement.CanReserve(line.business, line.resource) then return false end
+    if line.kind == "R" and not Business.MAKER[line.resource] then return false end
     if line.resource == "Gold" then
       return line.total == select(2, Money.GoldParts(line.quantity))
     end
@@ -166,9 +172,10 @@ local function describe(entity)
   for _, resource in ipairs(STOCKS) do
     if entity.stock[resource] then parts[#parts + 1] = digits(entity.stock[resource] * 4096) end
   end
-  -- Left out while nothing is set aside, as in the states written before it existed.
+  -- Left out while nothing is set aside and the Tavern has nothing, as in the states written before them.
   if entity.reserved then
-    local own, some = {}, false
+    local tavern = Tavern.Write(entity.tavern)
+    local own, some = {}, tavern ~= nil
     for _, kind in ipairs(Settlement.PUBLIC) do
       for _, resource in ipairs(Settlement.RAW) do
         local amount = entity.reserved[kind][resource]
@@ -176,6 +183,7 @@ local function describe(entity)
       end
     end
     if some then parts[#parts + 1] = table.concat(own, ",") end
+    for _, value in ipairs(tavern or {}) do parts[#parts + 1] = digits(value) end
   end
   return table.concat(parts, ",")
 end
@@ -207,10 +215,15 @@ function Ledger.Key(author, kind)
   return author .. "," .. kind
 end
 
--- The most a settlement can have grown to since its opening.
+-- The most a settlement can have grown to since its opening, with the most refugees each day
+-- and one party after the other.
 local function largest(town, day)
-  local start = S.settlement.start.population
-  return math.min(1e9, 1.01 * start * (1 + S.settlement.growthPercent / 100) ^ math.max(0, day - town.opening))
+  local V, days = S.tavern, math.max(0, day - town.opening)
+  local start, rate = S.settlement.start.population, (1 + S.settlement.growthPercent / 2400) ^ 24
+  local party = (1 + V.growthTimes * S.settlement.growthPercent / 2400) ^ V.partyHours * (1 + V.arrivePercent / 100)
+  local parties = days > 0 and math.floor(days * 24 / (V.partyHours + V.restHours)) + 1 or 0
+  local grown = rate ^ days
+  return math.min(1e9, 1.01 * party ^ parties * (start * grown + S.refugees.townPerDay * rate * (grown - 1) / (rate - 1)))
 end
 
 -- The old state of that day written by Describe, for a settlement (key nil) or a
@@ -223,7 +236,7 @@ function Ledger.ReadState(world, day, id, key, text)
     if not string.find(parts[index], "^%-?%d+$") or #parts[index] > 15 then return nil end
     numbers[#numbers + 1] = tonumber(parts[index])
   end
-  local entity, stocks
+  local entity, stocks, most
   local town = world.settlements[id]
   if key and Trade.IsTag(parts[1]) then
     if not town and not world.zones[id] and id ~= Trade.RANK then return nil end
@@ -248,7 +261,7 @@ function Ledger.ReadState(world, day, id, key, text)
     entity = Settlement.New(0, town.zone)
     entity.population, entity.housing = numbers[1] / 4096, numbers[2] / 4096
     entity.treasury, entity.count = numbers[3], numbers[4]
-    local most = largest(town, day)
+    most = largest(town, day)
     if entity.population < S.settlement.start.population or entity.population > most
         or entity.housing < S.settlement.start.housing
         or entity.housing > S.settlement.start.housing + most * (100 + S.settlement.freeHousingPercent) / 100 then return nil end
@@ -278,6 +291,11 @@ function Ledger.ReadState(world, day, id, key, text)
     end
     for _, resource in ipairs(Settlement.RAW) do
       if entity.reserved.forge[resource] + entity.reserved.workshop[resource] > entity.stock[resource] then return nil end
+    end
+    if numbers[index + 1] then
+      entity.tavern = Tavern.Read(numbers[index + 1], numbers[index + 2] or -1, numbers[index + 3] or -1, numbers[index + 4] or -1,
+        entity.hour, most)
+      if not entity.tavern then return nil end
     end
   end
   if describe(entity) ~= text then return nil end
@@ -316,6 +334,25 @@ end
 
 -- Computing ---------------------------------------------------------------------
 
+-- How many refugees this character may still settle there that UTC day. What it had with it
+-- and what it finds in a day is never more, so an honest one is not held.
+function Ledger.Welcome(state, author, day)
+  local R, settled = S.refugees, state.settled
+  return math.max(0, math.min(R.carryLimit + R.perDay - (settled[author .. "/" .. day] or 0), R.townPerDay - (settled[day] or 0)))
+end
+
+-- The homes were free for the one who brought them. Two players may have seen the same
+-- ones: a few more people than homes are let in, so that nobody loses a refugee.
+local function settle(state, line, hour)
+  local town, day = state.settlement, Money.Day(line.stamp)
+  if town.hour > hour then return end   -- dated before the opening
+  local room = Round.Whole(town.housing + S.refugees.carryLimit - town.population)
+  local units = math.max(0, math.min(line.units, Ledger.Welcome(state, line.author, day), room))
+  local settled, key = state.settled, line.author .. "/" .. day
+  town.population = town.population + units
+  settled[key], settled[day] = (settled[key] or 0) + units, (settled[day] or 0) + units
+end
+
 local function apply(state, line, hour)
   local key = line.business and Ledger.Key(line.author, line.business)
   local business = key and state.businesses[key]
@@ -324,7 +361,13 @@ local function apply(state, line, hour)
   if town then town.count = town.count + 1 end
   if Trade.LINES[line.kind] then
     Trade.Apply(state, line)
-  elseif line.kind == "S" or line.kind == "W" then
+  elseif line.kind == "I" then
+    settle(state, line, hour)
+  elseif line.kind == "Y" then
+    local total = Tavern.Total(town, line.quantity)
+    state.taxed, town.treasury = state.taxed + total, town.treasury - total
+    Tavern.Receive(town, line.quantity, town.hour <= hour)
+  elseif line.kind == "S" or line.kind == "W" or line.kind == "R" then
     state.taxed = state.taxed + line.total
     if line.resource == "Gold" then
       local created, gross = Money.GoldParts(line.quantity)
@@ -341,8 +384,8 @@ local function apply(state, line, hour)
         local own = town.reserved[line.business]
         own[line.resource] = own[line.resource] + line.quantity
       end
-      -- Products only come out of the workshop or forge of the seller.
-      local made = Business.MAKER[line.resource]
+      -- A product sold by its owner comes out of its workshop or forge; a carried one does not.
+      local made = line.kind == "S" and Business.MAKER[line.resource]
       business = made and state.businesses[Ledger.Key(line.author, made)]
       if business then
         business.stock[line.resource] = business.stock[line.resource] - line.quantity
@@ -421,7 +464,8 @@ end
 local function compute(ledger, world, place, hour, includeHour)
   local entry = ledger.places[place] or { businesses = {}, deals = {}, lines = {} }
   -- taxed, gold, purchases and upkeep are only for Ledger.Crowns.
-  local state = { businesses = {}, deals = {}, taxed = 0, gold = 0, purchases = 0, upkeep = {} }
+  -- settled: the refugees of each UTC day, by character and in all (Ledger.Welcome).
+  local state = { businesses = {}, deals = {}, taxed = 0, gold = 0, purchases = 0, upkeep = {}, settled = {} }
   state.settlement = entry.settlement and Settlement.Copy(entry.settlement) or untouched(world, place, ledger.day)
   if state.settlement then state.settlement.injected = 0 end
   for key, business in pairs(entry.businesses) do state.businesses[key] = Settlement.Copy(business) end

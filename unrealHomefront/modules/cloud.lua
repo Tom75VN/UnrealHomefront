@@ -68,7 +68,9 @@ end
 -- The saved character as rules/cloud.lua takes it.
 local function Values(character)
   local values = { crowns = UH.Purse.Total("Crowns"), iron = UH.Purse.Total("Iron"),
-    supplies = UH.Purse.Total("Supplies"), reserved = {}, goods = {},
+    supplies = UH.Purse.Total("Supplies"), tools = UH.Purse.Total("Tools"), materials = UH.Purse.Total("Materials"),
+    refugees = UH.Purse.Total("Refugees"),
+    reserved = {}, goods = {},
     sales = {}, prices = {}, score = Number(character.score), guide = Number(character.guide),
     welcomed = character.welcomed and true or nil }
   for place, record in pairs(Entry(character, "trade") or {}) do
@@ -95,6 +97,9 @@ local function Store(character, values)
   UH.Purse.SetTotal("Crowns", values.crowns)
   UH.Purse.SetTotal("Iron", values.iron)
   UH.Purse.SetTotal("Supplies", values.supplies)
+  UH.Purse.SetTotal("Tools", values.tools)
+  UH.Purse.SetTotal("Materials", values.materials)
+  UH.Purse.SetTotal("Refugees", values.refugees)
   local places = {}
   for place in pairs(values.reserved) do places[place] = true end
   for place in pairs(values.sales) do places[place] = true end

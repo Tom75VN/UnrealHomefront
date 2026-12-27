@@ -2,8 +2,10 @@ local UH = UnrealHomefront
 local L, Window = UH.L, UH.Window
 
 -- The logo at the edge of the minimap: a click opens or closes the window, a right
--- click opens the settings, a drag moves it around. Not on a phone, whose button on the screen never leaves (ui/entry.lua).
-local NAME, SIZE = "UnrealHomefrontMinimapButton", 26
+-- click opens the settings, a drag moves it around. On a phone, only for the Addons tab of
+-- unrealUI's Quick Menu, which takes it off the minimap: the button on the screen never leaves
+-- (ui/entry.lua). unrealUI writes the name of the frame, without MinimapButton, beside the logo.
+local NAME, SIZE = "HomefrontMinimapButton", 26
 local ANGLE = 225        -- degrees from the right, counterclockwise; clear of Warfront's 200
 local RIM, REACH = 5, 80 -- beyond the edge; the reach when the minimap has no size
 
@@ -72,6 +74,12 @@ local function Stop()
   chosen, dragged = dragged, nil
 end
 
+-- unrealUI's list of the icons of the minimap, on a phone.
+local function Listed()
+  local actions = type(UnrealUIMobile) == "table" and UnrealUIMobile.quickActions
+  return type(actions) == "table" and type(actions.mapIcons) == "table"
+end
+
 local function Build()
   button = CreateFrame("Button", NAME, Minimap)
   button:SetWidth(SIZE)
@@ -114,7 +122,7 @@ end
 UH.EverySecond(function()
   if not button then
     local core = UH.Core()
-    if not core or core.Mobile() or not Minimap then return end
+    if not core or not Minimap or core.Mobile() and not Listed() then return end
     Build()
   end
   -- unrealUI can hold the logo in its grouped icons: it places it there.

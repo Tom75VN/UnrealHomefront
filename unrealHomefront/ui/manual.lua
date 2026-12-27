@@ -14,29 +14,35 @@ local Text, Whole = Kit.Text, Kit.Whole
 -- A text never holds a number of the game: Values reads them all when a page opens, so
 -- that the guide follows every new balance (tools/test_game_manual.lua).
 local GROUPS = {
-  { icon = "Check", "welcome", "window", "crowns" },
-  { icon = "Mine", "gathering", "resources", "dungeons" },
-  { icon = "Settlements", "settlements", "population", "prices", "mint", "production" },
+  { icon = "Check", "welcome", "window", "crowns", "mint" },
+  { icon = "Mine", "gathering", "resources", "dungeons", "refugees" },
+  { icon = "Settlements", "settlements", "population", "tavern", "prices", "production" },
   { icon = "Forest", "potential", "hunting", "security" },
   { icon = "Businesses", "businesses", "upkeep", "licences", "workshops" },
   { icon = "Trade", "orders", "offers", "transport" },
-  { icon = "Info", "rankings", "warfront", "updates", "words" },
+  { icon = "Info", "rankings", "journal", "warfront", "updates", "words" },
 }
 local ICONS = { welcome = "Home", window = "Settings", crowns = "Crowns", gathering = "Gold", resources = "Wood",
-  dungeons = "Supplies", settlements = "Treasury", population = "Happiness", prices = "Coins", mint = "Mint",
-  production = "Forge", potential = "Food", hunting = "Tasks", security = "Security", businesses = "Fortune",
+  dungeons = "Supplies", refugees = "Refugees", settlements = "Treasury", population = "Population", tavern = Kit.ICONS.tavern, prices = "Coins", mint = "Mint",
+  production = "Forge", potential = "Food", hunting = "Hunting", security = "Security", businesses = "Fortune",
   upkeep = "Maintenance", licences = "Farm", workshops = "Workshop", orders = "Orders", offers = "Coins",
-  transport = "Transport", rankings = "Rankings", warfront = "Emblem", updates = "Sync", words = "Help" }
+  transport = "Transport", rankings = "Rankings", journal = "Journal", warfront = "Emblem", updates = "Sync", words = "Help" }
 local GROUP = {}   -- the group of each page
 for index, pages in ipairs(GROUPS) do
   for _, key in ipairs(pages) do GROUP[key] = index end
 end
 
 -- The list: heights of a group and of a page, pages of a group at most. Down it, at most:
--- 36 + 8 + 7 x (32 + 4) + 4 + 5 x 28 = 440.
+-- 36 + 8 + 7 x (32 + 4) + 4 + 5 x 28 = 440. On a phone they are higher and slide.
 local LEFT, GAP, FOLD, ROW, ROWS = 252, 8, 32, 28, 5
-local RIGHT, SIDE = LEFT + GAP, Kit.WIDTH - LEFT - GAP
-local MARGIN, TOP, LINE, LINES = 12, -44, 18, 20     -- the page: its lines before a next one is needed
+local RIGHT, SIDE = LEFT + GAP, nil
+local MARGIN, TOP, LINE, LINES = 12, -44, 18, nil    -- the page: its lines before a next one is needed
+local FOLD_WIDTH = LEFT - 24
+-- Read when the page is made: a phone has its own size (ui/window_mobile.lua).
+local function Size()
+  SIDE, LINES = Kit.WIDTH - RIGHT, math.floor((Kit.HEIGHT - 90) / LINE)
+  if Kit.Mobile() then FOLD, ROW, FOLD_WIDTH = 40, 40, LEFT - 24 - 8 - Kit.SCROLL end
+end
 local BULLET, ICON, SIGN = 16, 15, 12                -- widths: a point, an icon, at least that of a Chinese sign
 local KEPT = 30                                      -- pages Back goes through
 
@@ -65,6 +71,7 @@ local function Minutes(seconds) return Number(math.ceil(seconds / 60)) end
 local function Values()
   local S, core = UH.Settings, UH.Core()
   local M, P, B, T, H = S.money, S.production, S.business, S.settlement, S.hunt
+  local R = S.refugees
   local perGold, player = Money.GoldParts(1)
   local crafts = P.privateMaxPerDay / P.privateOutput
   local values = {
@@ -93,7 +100,7 @@ local function Values()
     ironStock = Number(S.ironGathering.stock), ironLimit = Number(S.ironGathering.carryLimit),
     ironRefill = Minutes(S.ironGathering.stock / S.ironGathering.refillPerMinute * 60),
     trash = Number(S.supplies.trash), boss = Number(S.supplies.boss), finish = Number(S.supplies.finish),
-    suppliesLimit = Number(S.supplies.carryLimit),
+    suppliesLimit = Number(S.supplies.carryLimit), productLimit = Number(S.products.carryLimit),
     buyMine = Crowns(B.price.mine), buyForge = Crowns(B.price.forge), buyWorkshop = Crowns(B.price.workshop),
     buyFarm = Crowns(B.price.farm), buyForest = Crowns(B.price.forest), ownerPercent = Number(B.pricePercentPerOwner),
     upkeepDays = Number(B.upkeepDays), graceDays = Number(B.graceDays), upkeepMore = Number(B.upkeepPercentPerOther),
@@ -112,8 +119,13 @@ local function Values()
     huntKills = Number(H.monsters), huntCrowns = Crowns(H.crowns), huntMost = Crowns(H.monsters * H.crowns), huntsPerDay = Number(H.perDay),
     securityStep = Number(S.security.perMission), securityBonus = Number(S.security.bonusPercent),
     securityLoss = Number(math.floor(100.5 - 100 * (S.security.keptPerHour / 1000000) ^ 24)),
+    refugeeUnits = Number(R.gatherUnits), refugeeGather = Number(R.gatherPercent), refugeeHours = Number(R.gatherHours),
+    refugeeQuest = Number(R.questPercent), refugeeKill = Number(R.killPercent), refugeeHunt = Number(R.perHunt),
+    refugeeDungeon = Number(R.perDungeon), refugeesPerDay = Number(R.perDay), refugeesLimit = Number(R.carryLimit),
+    tavernDays = Number(S.tavern.gaugeDays), tavernPeople = Number(S.tavern.arrivePercent), tavernTimes = Number(S.tavern.growthTimes),
+    tavernHours = Number(S.tavern.partyHours), tavernRest = Number(S.tavern.restHours),
     perUnit = Number(S.score.perUnit), carried = Number(S.score.carriedPerPoint),
-    towns = Number(#UH.Market.List()),
+    towns = Number(#UH.Market.List()), newsDays = Number(S.ledger.windowDays),
   }
   for resource, price in pairs(S.price.base) do values["price" .. resource] = Crowns(price) end
   for resource, need in pairs(T.needPer100) do values["need" .. resource] = Number(need) end
@@ -274,6 +286,7 @@ local MAKE = {
   end,
   link = function()
     local link = Kit.Link(reader, 0, 0, 1, LINE, function(self) Go(self.key) end)
+    if Kit.Mobile() then link:SetHitRectInsets(-6, -6, -4, -4) end   -- easier to touch
     link.name = Text(link, 0, 0, 1, "LEFT", Kit.ORANGE)
     link:SetScript("OnEnter", function() Kit.Color(link.name, Kit.WHITE) end)
     link:SetScript("OnLeave", function() Kit.Color(link.name, Kit.ORANGE) end)
@@ -324,10 +337,12 @@ end
 
 -- Every group, and under the one unfolded its pages. Shown, then placed, as Take does.
 local function ShowList()
-  local texts, y = Texts(), -44
+  local scroll = list.scroll   -- on a phone
+  local texts, y = Texts(), scroll and 0 or -44
   local function Put(piece, height)
     piece:ClearAllPoints()
-    piece:SetPoint("TOPLEFT", list, "TOPLEFT", 12, y)
+    piece:SetPoint("TOPLEFT", scroll and scroll.body or list, "TOPLEFT", scroll and 0 or 12, y)
+    if scroll then piece.cut.y = -y end
     y = y - height
   end
   local pages = GROUPS[unfolded] or {}
@@ -338,6 +353,7 @@ local function ShowList()
     if key then
       Skin.Apply(row.icon, ICONS[key])
       row.name:SetText(texts[key][1])
+      Kit.Fit(row.name, FOLD_WIDTH - 46)
       row.Mark(key == current and "Selected" or "Normal")
     end
   end
@@ -349,33 +365,46 @@ local function ShowList()
       y = y - 4
     end
   end
+  if scroll then scroll.Set(-y, Kit.HEIGHT - 36 - 8 - 8) end
 end
 
 Window.Page({
   key = "manual",
   aside = true,
   Build = function(view)
+    Size()
     list = Kit.Panel(view, 0, 0, LEFT, Kit.HEIGHT, "Help", L("MANUAL"))
     list.folds, list.rows = {}, {}
+    local holder, scroll = list, nil
+    if Kit.Mobile() then
+      scroll = Kit.Scroll(list, 12, -44, LEFT - 24)
+      holder, list.scroll = scroll.body, scroll
+    end
+    local function Slid() return scroll and scroll.Slid() end
     for index, pages in ipairs(GROUPS) do
-      list.folds[index] = Kit.Fold(list, 12, 0, LEFT - 24, FOLD, pages.icon, Texts().groups[index], function()
+      list.folds[index] = Kit.Fold(holder, 0, 0, FOLD_WIDTH, FOLD, pages.icon, Texts().groups[index], function()
+        if Slid() then return end
         unfolded = unfolded ~= index and index or 0
         ShowList()
       end)
+      if scroll then list.folds[index].cut = scroll.Button(list.folds[index], 0, FOLD) end
     end
     for index = 1, ROWS do
-      local row = Kit.Row(list, index, 12, 0, LEFT - 24, ROW, function(self) Go(self.key) end)
+      local row = Kit.Row(holder, index, 0, 0, FOLD_WIDTH, ROW, function(self) if not Slid() then Go(self.key) end end)
       -- Under the picture and the word of its group.
       row.icon = Skin.Icon(row, nil, 12, -(ROW - 16) / 2, 16, 16, "OVERLAY")
       row.name = Kit.Middle(row, 40, -ROW / 2, "LEFT")
+      if scroll then row.cut = scroll.Button(row, 0, ROW) end
       list.rows[index] = row
     end
     reader = Kit.Panel(view, RIGHT, 0, SIDE, Kit.HEIGHT, nil, "")
-    reader.back = Kit.Button(reader, 12, -5, 140, L("BACK"), function() Go(table.remove(history), true) end, false, 26)
-    -- In the middle of what the button leaves: 12 + 140 + 8 on its left, 12 on its right.
+    local back = Kit.Mobile() and 100 or 140
+    reader.back = Kit.Button(reader, 12, -5, back, L("BACK"), function() Go(table.remove(history), true) end, false, 26)
+    -- In the middle of what the button leaves: 12, the button and 8 on its left, 12 on its right.
     reader.title:ClearAllPoints()
-    reader.title:SetPoint("CENTER", reader, "TOPLEFT", (160 + SIDE - 12) / 2, -18)
-    reader.pages = Kit.Pages(reader, -412, function(step)
+    reader.title:SetPoint("CENTER", reader, "TOPLEFT", (back + 20 + SIDE - 12) / 2, -18)
+    reader.room = SIDE - back - 32
+    reader.pages = Kit.Pages(reader, 38 - Kit.HEIGHT, function(step)
       screen = screen + step
       Draw()
     end)
@@ -392,6 +421,7 @@ Window.Page({
     if not screens then
       screens = Compose(current)
       reader.title:SetText(Texts()[current][1])
+      Kit.Fit(reader.title, reader.room)
       ShowList()
       Draw()
     end

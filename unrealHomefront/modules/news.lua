@@ -61,6 +61,11 @@ function News.Players(now)
   return heardCount
 end
 
+-- Adds to names those heard since that time.
+function News.Since(from, names)
+  for name, at in pairs(heard) do if at >= from then names[name] = true end end
+end
+
 -- Writes the last whole seconds, oldest first, in two lists; returns the busiest one.
 function News.Fill(into, out, now)
   local first, peak = math.floor(now) - News.WINDOW, 0

@@ -34,15 +34,18 @@ local function Import()
 end
 
 local function Build()
-  frame = CreateFrame("Frame", "UnrealHomefrontPaste", UIParent)
+  local parent = Window.Alone()
+  frame = CreateFrame("Frame", "UnrealHomefrontPaste", parent)
   frame:SetWidth(WIDTH)
   frame:SetHeight(HEIGHT)
-  frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+  frame:SetPoint("CENTER", parent, "CENTER", 0, 0)
   frame:SetFrameStrata("DIALOG")
   frame:EnableMouse(true)
   Skin.Box(frame, "Panel", Skin.PANEL)
   Kit.Middle(frame, WIDTH / 2, -20, "CENTER", Kit.HEADING, "GameFontNormalLarge"):SetText(L("SYNC_TITLE"))
-  Kit.Middle(frame, WIDTH / 2, -46, "CENTER", Kit.IVORY):SetText(L("SYNC_COPY"))
+  local copy = Kit.Middle(frame, WIDTH / 2, -46, "CENTER", Kit.IVORY)
+  copy:SetText(L("SYNC_COPY"))
+  Kit.Fit(copy, INNER)
 
   -- The same box as Warfront's, seen working on this client: emptied as soon as it is
   -- filled, one very long line being drawn over everything.

@@ -6,11 +6,11 @@ local Middle, Whole = Kit.Middle, Kit.Whole
 -- The first steps of a new character (modules/guide.lua): the list, and for one of them
 -- how to do it, how far it is and where. The tab goes away once all are done.
 local LEFT, GAP = 330, 8
-local RIGHT, SIDE = LEFT + GAP, Kit.WIDTH - LEFT - GAP
+local RIGHT, SIDE = LEFT + GAP, nil   -- SIDE: what is left, once the page is made
 -- Down the list: 36 + 8 + 16 + 8 = 68, five lines of 68 = 408, and 42 for the word under them.
 local TOP, ROW, WAY = 68, 68, 44
 local SMALL = "GameFontHighlightSmall"
-local ICONS = { "Mine", "Coins", "Businesses", "Population", "Tasks" }
+local ICONS = { "Mine", "Coins", "Businesses", "Population", "Hunting" }
 -- What is drawn above the text: these pictures or, without any, the settlement.
 local ART = { { "Mine", "Farm", "Forest" }, nil, { "Mine", "Farm", "Forest", "Workshop", "Forge" } }
 
@@ -18,6 +18,7 @@ local list, card
 local picked   -- the step the player looks at, or nil for the next one
 
 local function Build(view)
+  SIDE = Kit.WIDTH - RIGHT
   list = Kit.Panel(view, 0, 0, LEFT, Kit.HEIGHT, "Check", L("START_TITLE"))
   list.bar = Kit.Gauge(list, 12, -44, LEFT - 24)
   list.bar.text = Middle(list.bar, (LEFT - 24) / 2, -8, "CENTER", nil, SMALL)
@@ -37,18 +38,20 @@ local function Build(view)
   Middle(list, LEFT / 2, -(TOP + 5 * ROW + Kit.HEIGHT) / 2, "CENTER", Kit.GREY, SMALL):SetText(L("START_LEAVES"))
 
   card = Kit.Panel(view, RIGHT, 0, SIDE, Kit.HEIGHT, "Check", "")
-  card.picture, card.town = Kit.Picture(card, 12, -44, SIDE - 24, 104)
+  -- On a phone what to do may take two lines: the picture leaves them the place.
+  local high = Kit.Mobile() and 88 or 104
+  card.picture, card.town = Kit.Picture(card, 12, -44, SIDE - 24, high)
   card.art = {}
   for step, icons in pairs(ART) do
-    local art = Kit.View(card, 0, -44, SIDE, 104)
+    local art = Kit.View(card, 0, -44, SIDE, high)
     for index, icon in ipairs(icons) do
-      Skin.Icon(art, icon, SIDE / 2 + (index - 1 - #icons / 2) * 72 + 8, -24, 56)
+      Skin.Icon(art, icon, SIDE / 2 + (index - 1 - #icons / 2) * 72 + 8, (56 - high) / 2, 56)
     end
     card.art[step] = art
   end
   -- What to do and why; then how far it is, what to press, and a faster way.
-  card.how = Middle(card, SIDE / 2, -166, "CENTER", Kit.WHITE)
-  card.why = Middle(card, SIDE / 2, -184, "CENTER", Kit.IVORY)
+  card.how = Middle(card, SIDE / 2, -62 - high, "CENTER", Kit.WHITE)
+  card.why = Kit.Sentence(card, SIDE / 2, -80 - high, SIDE - 24, "CENTER", Kit.IVORY)
   Kit.Line(card, 12, -200, SIDE - 24)
   card.now = Middle(card, SIDE / 2, -216, "CENTER", Kit.GOLD)
   card.bar = Kit.Gauge(card, 60, -232, SIDE - 120)
@@ -67,7 +70,7 @@ local function Build(view)
     way.more = Middle(way, 48, -(WAY / 2 + 8), "LEFT", Kit.GREY, SMALL)
     return way
   end
-  card.hunt = Way(1, "Tasks", "HUNT", function()
+  card.hunt = Way(1, "Hunting", "HUNT", function()
     picked = 5
     Window.Refresh()
   end)
@@ -140,6 +143,7 @@ local function RefreshCard(step, current)
   Kit.Shown(card.town, not card.art[step])
   Skin.Cover(card.picture, place and UH.Textures[place] and place or Kit.FACTIONS[UH.Core().Faction()] or Kit.FACTIONS.A)
   card.how:SetText(step == 5 and string.format(L("START_HOW_5"), UH.Settings.hunt.monsters) or L("START_HOW_" .. step))
+  Kit.Fit(card.how, SIDE - 24)
   card.why:SetText(L("START_WHY_" .. step))
   local text, amount, most
   if step < current then text = L("START_DONE") else text, amount, most = NOW[step](place) end
@@ -166,6 +170,7 @@ local function Refresh()
   list.bar.Set((current - 1) / Guide.STEPS, "BarNormal")
   list.bar.text:SetText((current - 1) .. " / " .. Guide.STEPS)
   local step = picked or current
+  Kit.About(step)
   for index, row in ipairs(list.rows) do
     local done = index < current
     Skin.Apply(row.icon, done and "Check" or ICONS[index])

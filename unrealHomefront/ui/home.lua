@@ -4,27 +4,43 @@ local Kit = Window.Kit
 local Middle, Whole = Kit.Middle, Kit.Whole
 
 -- The first screen follows the character from its first day to its last business: where
--- it stands, what it owns, one settlement and its state, and where to sell. Nothing is
--- decided here: each part opens the tab where it is done.
+-- it stands, what it owns, one settlement and its state, and what the players just did. Nothing
+-- is decided here: each part opens the page where it is done.
 local COLORS = { active = Kit.GREEN, full = Kit.ORANGE, empty = Kit.ORANGE, late = Kit.RED }
 local URGENT = { late = 1, full = 2, empty = 3, active = 4 }   -- the order of the businesses
 -- What each kind of business holds for its owner.
 local GOODS = { mine = { "Gold", "Iron" }, farm = { "Food" }, forest = { "Wood" },
   workshop = { "Materials" }, forge = { "Tools" } }
--- Down the left: 60 + 8 + (36 + 4 x 36 + 8) + 8 + (36 + 5 x 28 + 8) = 448, and as much on the right.
+-- Down the left: 58 + 8 + (36 + 4 x 36 + 8) + 8 + (36 + 4 x 36 + 8) = 450, and as much on the right.
 local GAP = 8
-local TOP = 60                                           -- the line of figures of the character
-local LEFT = 404
-local RIGHT, SIDE = LEFT + GAP, Kit.WIDTH - LEFT - GAP   -- where the right column starts, and its width
+local TOP = 58                                           -- the line of figures of the character
+local LEFT, RIGHT, SIDE                                  -- the left column, where the right one starts, and its width
+-- The widths of the figures of the character: equal but the last one on a PC; on a phone, whose
+-- letters are larger, as their words need.
+local FIGURES
 local HEAD = 36                                          -- the head of a panel
-local LINES, LINE = 4, 36                                -- the businesses
-local SALE = 28                                          -- a line of what to sell: there are five
-local OWNED, SALES = HEAD + LINES * LINE + 8, HEAD + 5 * SALE + 8
-local ROW = LEFT - 24                                    -- the width of a line
+local LINES, LINE = 4, 36                                -- the businesses, and the news seen at once
+local NEWS = 12                                          -- the news to scroll through
+local PANEL, SPARE, ROW                                  -- the height of the lists, what is left under them, the width of a line
 local LARGE, SMALL = "GameFontNormalLarge", "GameFontHighlightSmall"
 
+-- Read when the page is made: a phone has its own size (ui/window_mobile.lua). Its lines share the
+-- height left by 58 + 8 + 44 + 8 + 44 = 162: more of them on a high screen.
+local function Measure()
+  LEFT = math.floor(404 * Kit.WIDTH / 770)
+  FIGURES = {}
+  for index, width in ipairs(Kit.Mobile() and { 146, 140, 168, 150 } or { 150, 150, 150, 150 }) do
+    FIGURES[index] = math.floor(width * Kit.WIDTH / 770)
+  end
+  RIGHT, SIDE = LEFT + GAP, Kit.WIDTH - LEFT - GAP
+  LINES = math.max(4, math.floor((Kit.HEIGHT - 162) / 72))
+  LINE = math.floor((Kit.HEIGHT - 162) / (2 * LINES))
+  PANEL, ROW = HEAD + LINES * LINE + 8, LEFT - 24
+  SPARE = Kit.HEIGHT - TOP - 2 * GAP - 2 * PANEL   -- goes to the last panel, so that both sides end with the page
+end
+
 local parts, problem
-local figures, town, owned, sales
+local figures, town, owned, news
 local place   -- the settlement shown
 
 local function Manage(own)
@@ -35,28 +51,42 @@ local function Name(own)
   return L(own.kind) .. " - " .. (Kit.Place(own.place))
 end
 
+-- No light under the mouse on this page: its lines are still touched.
+local function Line(...)
+  local row = Kit.Row(...)
+  row:SetScript("OnEnter", nil)
+  return row
+end
+
 -- What follows the character all along, each a part to touch: its picture, what it is, its
 -- value and one word more.
 local function BuildFigures(view)
   figures = Kit.View(view, 0, 0, Kit.WIDTH, TOP)
   Skin.Box(figures, "Panel", Skin.PANEL)
   local x = 0
+  local mobile = Kit.Mobile()
   local function Figure(key, icon, label, width, click)
-    local part = Kit.Row(figures, 1, x, 0, width, TOP, click)
+    local part = Line(figures, 1, x, 0, width, TOP, click)
     if x > 0 then Skin.Icon(part, "ResourceDivider", 0, -12, 1, TOP - 24) end
-    Skin.Icon(part, icon, 12, -(TOP - 24) / 2, 24)
+    -- On a phone the first one is on the axes of the panel under it: 28 and 52.
+    local edge = mobile and (x > 0 and 8 or 16) or 12
+    Skin.Icon(part, icon, edge, -(TOP - 24) / 2, 24)
     -- Three lines, 16 apart.
-    Middle(part, 44, -TOP / 2 + 16, "LEFT", Kit.IVORY, SMALL):SetText(L(label))
-    part.value = Middle(part, 44, -TOP / 2, "LEFT")
-    part.more = Middle(part, 44, -TOP / 2 - 16, "LEFT", Kit.GREY, SMALL)
+    local from = edge + 24 + (mobile and (x > 0 and 5 or 12) or 8)
+    part.room = width - from - (x + width >= Kit.WIDTH and 12 or 4)
+    local name = Middle(part, from, -TOP / 2 + 16, "LEFT", Kit.IVORY, SMALL)
+    name:SetText(L(label))
+    Kit.Fit(name, part.room)
+    part.value = Middle(part, from, -TOP / 2, "LEFT")
+    part.more = Middle(part, from, -TOP / 2 - 16, "LEFT", Kit.GREY, SMALL)
     figures[key] = part
     x = x + width
   end
-  -- Equal but the last one: what is carried, then for how long.
-  Figure("score", "Score", "BY_SCORE", 150, function() Window.Open("rank") end)
-  Figure("fortune", "Fortune", "BY_FORTUNE", 150, function() Window.Open("rank") end)
-  Figure("upkeep", "Maintenance", "UPKEEP_ALL", 150, function() Manage() end)
-  Figure("hunt", "Tasks", "HUNT", 150, function()
+  -- The last one: what is carried, then for how long.
+  Figure("score", "Score", "BY_SCORE", FIGURES[1], function() Window.Open("rank") end)
+  Figure("fortune", "Fortune", "BY_FORTUNE", FIGURES[2], function() Window.Open("rank") end)
+  Figure("upkeep", "Maintenance", "UPKEEP_ALL", FIGURES[3], function() Manage() end)
+  Figure("hunt", "Hunting", "HUNT", FIGURES[4], function()
     local hunt = UH.Hunt.Current()
     Window.Open("prices", hunt and hunt.place or place)
   end)
@@ -66,7 +96,7 @@ local function BuildFigures(view)
 end
 
 local function BuildTown(view, page)
-  local high = OWNED + GAP + SALES
+  local high = 2 * PANEL + GAP + SPARE
   town = Kit.View(view, RIGHT, -TOP - GAP, SIDE, high)
   Skin.Box(town, "Panel", Skin.PANEL)
   town.choice = Kit.Dropdown(page, town, 12, -5, SIDE - 124, UH.Market.List, Kit.Place, function(id)
@@ -84,7 +114,7 @@ local function BuildTown(view, page)
     local picture = Skin.Icon(town, icon, x + 12, -133, 32)
     local name = Middle(town, x + 52, -138, "LEFT", Kit.IVORY, SMALL)
     name:SetText(L(label))
-    return Middle(town, x + 52, -155, "LEFT", Kit.IVORY, LARGE), name, picture
+    return Middle(town, x + 52, Kit.Mobile() and -157 or -155, "LEFT", Kit.IVORY, LARGE), name, picture
   end
   local name
   town.population, name = Figure(0, "Population", "PEOPLE")
@@ -95,10 +125,12 @@ local function BuildTown(view, page)
   town.happiness, name, town.mask = Figure(214, "HappinessNeutral", "HAPPINESS")
   town.happinessHelp = Kit.HappinessHelp(town, name, Id)
 
-  -- 131 + 52 for the figures, 8 above the line; then four lines of 28.
+  -- 131 + 52 for the figures, 8 above the line; then four lines of 28. On a phone they take the
+  -- height left by 192, 61 for the words under them and 8.
   local FACT, BAR = 28, 174
+  if Kit.Mobile() then FACT = math.max(28, math.min(44, math.floor((high - 261) / 4))) end
   Kit.Line(town, 12, -191, SIDE - 24)
-  local facts = Kit.Row(town, 1, 0, -192, SIDE, high - 194, Open)
+  local facts = Line(town, 1, 0, -192, SIDE, high - 194, Open)
   town.treasury = Kit.Fact(facts, "Treasury", L("TREASURY"), 0, FACT, SIDE - 12 - Kit.OVER)
   local security, _, safe = Kit.Fact(facts, "Security", L("SECURITY_LEVEL"), -FACT, FACT, SIDE - 12)
   town.security, town.securityHelp = security, Kit.SecurityHelp(facts, safe, Id)
@@ -111,17 +143,17 @@ local function BuildTown(view, page)
     town.reserves[resource] = bar
   end
   Kit.Line(facts, 12, -4 * FACT - 4, SIDE - 24)
-  town.why = Middle(facts, 12, -4 * FACT - 18, "LEFT", Kit.IVORY)
+  town.why = Middle(facts, 52, -4 * FACT - 18, "LEFT", Kit.IVORY)
   -- Two on a line, the third under them.
-  town.needs = { Middle(facts, 12, -4 * FACT - 36, "LEFT"), Middle(facts, 12, -4 * FACT - 54, "LEFT") }
+  town.needs = { Middle(facts, 52, -4 * FACT - 36, "LEFT"), Middle(facts, 52, -4 * FACT - 54, "LEFT") }
 end
 
 local function BuildOwned(view)
-  owned = Kit.Panel(view, 0, -TOP - GAP, LEFT, OWNED, "Businesses", "")
+  owned = Kit.Panel(view, 0, -TOP - GAP, LEFT, PANEL, "Businesses", "")
   Kit.Button(owned, LEFT - 140, -5, 128, L("MANAGE"), function() Manage() end, false, 26)
   owned.rows = {}
   for index = 1, LINES do
-    local row = Kit.Row(owned, index, 12, -HEAD - (index - 1) * LINE, ROW, LINE, function(self) Manage(self.own) end)
+    local row = Line(owned, index, 12, -HEAD - (index - 1) * LINE, ROW, LINE, function(self) Manage(self.own) end)
     local first, second = -(LINE / 2 - 7), -(LINE / 2 + 8)
     row.icon = Skin.Icon(row, nil, 4, -(LINE - 24) / 2, 24)
     row.name = Middle(row, 40, first, "LEFT")
@@ -131,8 +163,9 @@ local function BuildOwned(view)
     row.output = Middle(row, ROW - 4 - Kit.OVER, second, "RIGHT", Kit.IVORY, SMALL)
     owned.rows[index] = row
   end
-  -- Without any: what the first one costs, and how close it is. 104 high, in the middle of 144.
-  owned.first = Kit.View(owned, 0, -HEAD, LEFT, OWNED - HEAD)
+  -- Without any: what the first one costs, and how close it is. 152 high with the space around, in
+  -- the middle of the panel.
+  owned.first = Kit.View(owned, 0, -HEAD - math.floor((PANEL - HEAD - 152) / 2), LEFT, 152)
   for index, icon in ipairs({ "Mine", "Farm", "Forest", "Workshop", "Forge" }) do
     Skin.Icon(owned.first, icon, LEFT / 2 + (index - 3) * 52 - 18, -20, 36)
   end
@@ -140,28 +173,37 @@ local function BuildOwned(view)
     Whole(UH.Business.Cheapest())))
   owned.saved = Kit.Gauge(owned.first, 72, -88, LEFT - 144)
   owned.saved.text = Kit.Middle(owned.saved, (LEFT - 144) / 2, -8, "CENTER", nil, SMALL)
-  Middle(owned.first, LEFT / 2, -120, "CENTER", Kit.IVORY):SetText(L("HOW_TO_BUY"))
+  Kit.Sentence(owned.first, LEFT / 2, -120, LEFT - 24, "CENTER", Kit.IVORY):SetText(L("HOW_TO_BUY"))
 end
 
-local function BuildSales(view)
-  sales = Kit.Panel(view, 0, -TOP - 2 * GAP - OWNED, LEFT, SALES, "Trade", L("WHERE_TO_SELL"))
-  sales.rows = {}
-  for index, resource in ipairs(UH.Sale.RESOURCES) do
-    local row = Kit.Row(sales, index, 12, -HEAD - (index - 1) * SALE, ROW, SALE, function(self) Window.Open("prices", self.where) end)
-    Skin.Icon(row, resource, 4, -(SALE - 24) / 2, 24)
-    row.name = Middle(row, 40, -SALE / 2, "LEFT")
-    row.zone = Middle(row, 164, -SALE / 2, "LEFT", Kit.GREY, SMALL)
-    row.price = Middle(row, ROW - 4 - Kit.OVER, -SALE / 2, "RIGHT")
-    sales.rows[index] = row
+-- The latest actions of the players; each opens the journal on its subject.
+local function BuildNews(view)
+  news = Kit.Panel(view, 0, -TOP - 2 * GAP - PANEL, LEFT, PANEL + SPARE, "Journal", L("LATEST_NEWS"))
+  Kit.Button(news, LEFT - 140, -5, 128, L("JOURNAL"), function() Window.Open("journal", "all") end, false, 26)
+  news.list = Kit.Scroll(news, 12, -HEAD, ROW)
+  local body = news.list.body
+  local wide = body:GetWidth()
+  news.rows = {}
+  for index = 1, NEWS do
+    local row = Line(body, index, 0, -(index - 1) * LINE, wide, LINE, function(self)
+      if news.list.Slid() then return end
+      Window.Open("journal", UH.Journal.Category(self.line))
+    end)
+    Window.News.Make(row, wide, LINE)
+    news.list.Button(row, (index - 1) * LINE, LINE)
+    news.rows[index] = row
   end
+  news.empty = Kit.Sentence(news, LEFT / 2, -HEAD - LINES * LINE / 2, LEFT - 24, "CENTER", Kit.IVORY)
 end
 
 local function Set(part, value, color, more, moreColor)
   part.value:SetText(value)
   Kit.Color(part.value, color or Kit.WHITE)
   -- A warning is never in small letters.
-  part.more:SetFontObject(moreColor == Kit.RED and GameFontHighlight or GameFontHighlightSmall)
+  Kit.Font(part.more, moreColor == Kit.RED and "GameFontHighlight" or SMALL)
   part.more:SetText(more or "")
+  Kit.Fit(part.value, part.room)
+  Kit.Fit(part.more, part.room)
   Kit.Color(part.more, moreColor or Kit.GREY)
 end
 
@@ -181,7 +223,7 @@ end
 
 -- What all the businesses cost, and when the first one must be paid, or is lost.
 local function RefreshUpkeep(first)
-  if not first then return Set(figures.upkeep, "-", Kit.GREY) end
+  if not first then return Set(figures.upkeep, Crowns("0"), Kit.GREY) end
   local total, left = UH.Owner.TotalUpkeep(), first.business.paidUntil - UH.Network.Now()
   local late = first.state == "late"
   if late then left = left + UH.Settings.business.graceDays * 86400 end
@@ -227,13 +269,17 @@ local function RefreshNeeds(state)
   for index, lack in ipairs(state and UH.Market.Lacking(state) or {}) do
     lacks[index] = Skin.TextIcon(lack.resource) .. " " .. Whole(lack.amount) .. " " .. L(lack.resource)
   end
+  local party = Kit.Party(state)
   if lacks[1] then
-    town.why:SetText(L("TO_GROW"))
+    town.why:SetText((party and party .. " - " or "") .. L("TO_GROW"))
   else
-    town.why:SetText(growth and L(growth.homes and "GROWTH_BUILDING" or "GROWS") or "")
+    town.why:SetText(party or growth and L(growth.homes and "GROWTH_BUILDING" or "GROWS") or "")
   end
+  Kit.Fit(town.why, SIDE - 64)
+  Kit.Color(town.why, party and Kit.GOLD or Kit.IVORY)
   town.needs[1]:SetText(table.concat(lacks, "  ", 1, math.min(2, #lacks)))
   town.needs[2]:SetText(lacks[3] or "")
+  for _, text in ipairs(town.needs) do Kit.Fit(text, SIDE - 64) end
 end
 
 -- Puts something right after a value, whatever its length.
@@ -243,6 +289,7 @@ local function After(object, value, gap)
 end
 
 local function RefreshTown()
+  Kit.About(place)
   local state = place and UH.Market.State(place)
   local trend = state and UH.Market.Trend(state)
   town.choice.Refresh(place)
@@ -299,8 +346,14 @@ local function ShowBusiness(row, own, state)
   row.whole:SetText("")
   row.state:SetText(state == "active" and string.format(L("PAID"), (own.business.paidUntil - UH.Network.Now()) / 86400)
     or L("STATE_" .. state))
-  Kit.Color(row.state, COLORS[state])
+  if state == "active" then
+    Kit.PaidColor(row.state, (own.business.paidUntil - UH.Network.Now()) / 86400, COLORS[state])
+  else
+    Kit.Color(row.state, COLORS[state])
+  end
   row.output:SetText(string.format(L("OUTPUT_DAY"), Goods(own.kind, output, "+")))
+  Kit.Beside(row.name, row.state, ROW - 44)
+  Kit.Beside(row.output, row.detail, ROW - 46)
   Kit.Color(row.output, state == "active" and Kit.IVORY or Kit.GREY)
 end
 
@@ -320,6 +373,7 @@ end
 
 local function RefreshOwned(list)
   owned.title:SetText(list[1] and string.format(L("MY_BUSINESSES"), #list) or L("FIRST_BUSINESS"))
+  Kit.Fit(owned.title, LEFT - 140 - 52 - 8)
   local sorted = Sorted(list)
   for index, row in ipairs(owned.rows) do
     local entry = sorted[index]
@@ -336,31 +390,21 @@ local function RefreshOwned(list)
   end
 end
 
--- What the character carries is priced as a whole, after tax; the rest by the unit.
-local function RefreshSales()
-  for index, resource in ipairs(UH.Sale.RESOURCES) do
-    local row = sales.rows[index]
-    local quote, where, same = Deals.BestSale(resource)
-    local zone
-    if quote then
-      row.name:SetText(Whole(quote.quantity) .. " " .. L(resource))
-      row.price:SetText(Crowns("+" .. Whole(quote.net)))
-      Kit.Color(row.price, Kit.GREEN)
-    else
-      local best
-      best, where = Deals.BestPrice(resource)
-      row.name:SetText(L(resource))
-      -- Without the icon: five of them one under another were too much.
-      row.price:SetText(where and string.format(UH.L("EACH", true), string.format("%.2f", best)) or "-")
-      Kit.Color(row.price, Kit.IVORY)
-      same = true
-      if best > 0 and not where then zone = L("NO_BUYER") end
-    end
-    -- One unit of Gold has the same price everywhere.
-    if where then zone = same and resource == "Gold" and L("EVERYWHERE") or (Kit.Place(where)) end
-    row.where = where
-    row.zone:SetText(zone or "")
+local function RefreshNews()
+  local lists, now = UH.Journal.Lists(), UH.Network.Now()
+  local all = lists and lists.all or {}
+  local count, read = math.min(NEWS, #all), news.rows[1].line
+  -- News that come in above do not move the lines being read.
+  for index = 2, count do
+    if all[index] == read then news.list.Shift((index - 1) * LINE) break end
   end
+  for index, row in ipairs(news.rows) do
+    local line = all[index]
+    Kit.Shown(row, line)
+    if line then Window.News.Write(row, line, now) end
+  end
+  news.empty:SetText(all[1] and "" or L(lists and "JOURNAL_NONE" or "LOADING"))
+  news.list.Set(count * LINE, LINES * LINE)
 end
 
 Window.Page({
@@ -368,17 +412,21 @@ Window.Page({
   label = "HOME",
   icon = "Home",
   Build = function(view)
+    Measure()
     parts = Kit.View(view, 0, 0, Kit.WIDTH, Kit.HEIGHT)
     problem = Middle(view, Kit.WIDTH / 2, -Kit.HEIGHT / 2)
     BuildFigures(parts)
     BuildTown(parts, view)
     BuildOwned(parts)
-    BuildSales(parts)
+    BuildNews(parts)
   end,
   -- On the settlement of the zone, else the nearest, or the last one looked at when the
   -- player's place is unknown. What the player then chooses stays until the window closes.
   Reset = function() place = UH.Market.Nearest() or place end,
-  Open = function() town.choice.Close() end,
+  Open = function()
+    town.choice.Close()
+    news.list.Top()
+  end,
   Refresh = function()
     local core, why = UH.Core()
     local ready = core and UH.Character() and UH.Purse.Get("Crowns") and UH.Network.Now()
@@ -394,6 +442,6 @@ Window.Page({
     RefreshTransport()
     RefreshTown()
     RefreshOwned(list)
-    RefreshSales()
+    RefreshNews()
   end,
 })

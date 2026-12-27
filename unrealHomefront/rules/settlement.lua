@@ -1,6 +1,6 @@
 local UH = UnrealHomefront
 local S = UH.Settings
-local Round, Money, Price = UH.Round, UH.Money, UH.Price
+local Round, Money, Price, Tavern = UH.Round, UH.Money, UH.Price, UH.Tavern
 
 -- settlement.hour is the last computed hour, counted since the epoch in UTC.
 -- settlement.zone, the potentials of its zone, only changes prices and never moves.
@@ -34,6 +34,7 @@ function Settlement.New(hour, zone)
     minted = 0,
     stock = {},
     reserved = {},
+    tavern = Tavern.New(),
   }
   for _, kind in ipairs(PUBLIC) do settlement.reserved[kind] = { Iron = 0, Wood = 0 } end
   for _, resource in ipairs(STOCKS) do
@@ -47,7 +48,9 @@ function Settlement.Copy(settlement)
   for key, value in pairs(settlement) do copy[key] = value end
   copy.stock = {}
   for resource, value in pairs(settlement.stock) do copy.stock[resource] = value end
-  if settlement.reserved then   -- a business has none
+  if settlement.reserved then   -- a business has none, nor a Tavern
+    local tavern = settlement.tavern
+    copy.tavern = { food = tavern.food, size = tavern.size, ends = tavern.ends, late = tavern.late }
     copy.reserved = {}
     for kind, own in pairs(settlement.reserved) do copy.reserved[kind] = { Iron = own.Iron, Wood = own.Wood } end
   end
@@ -164,22 +167,23 @@ function Settlement.Idle(settlement, kind, active)
   return enough   -- it was, until houses were built at the end of the hour
 end
 
--- Materials above the reserve kept for upkeep become permanent places.
+-- All the Materials left after the upkeep of the hour become permanent places: a
+-- reserve kept here would stop the growth, and a lack of Materials destroys nothing.
 local function build(settlement)
   local stock, cost = settlement.stock, S.settlement.materialsPerPlace
-  local reserve = Price.Need(settlement, "Materials") * S.settlement.limitDays.Materials
   local wanted = settlement.population * (100 + S.settlement.freeHousingPercent) / 100 - settlement.housing
-  local places = Round.StepDown(math.max(0, math.min(wanted, (stock.Materials - reserve) / cost)))
+  local places = Round.StepDown(math.max(0, math.min(wanted, stock.Materials / cost)))
   settlement.housing = settlement.housing + places
   stock.Materials = stock.Materials - places * cost
 end
 
-local function populate(settlement)
+-- times: how many times faster it grows.
+local function populate(settlement, times)
   local stable = S.settlement.stableHappinessPercent
   local happiness = Settlement.Happiness(settlement)
   local people = settlement.population
   if happiness >= stable then
-    local daily = S.settlement.growthPercent * (happiness - stable) / (100 - stable)
+    local daily = times * S.settlement.growthPercent * (happiness - stable) / (100 - stable)
     people = math.min(people + Round.Step(people * daily / 100 / 24), math.max(settlement.housing, people))
   else
     local daily = S.settlement.declinePercent * (stable - happiness) / stable
@@ -193,7 +197,8 @@ local function step(settlement, active)
   consume(settlement)
   produce(settlement, active)
   build(settlement)
-  populate(settlement)
+  populate(settlement, Tavern.Grow(settlement))
+  Tavern.Close(settlement)
   local added = Money.Injection(settlement.treasury, settlement.population, settlement.hour % 24)
   settlement.treasury = settlement.treasury + added
   settlement.injected = (settlement.injected or 0) + added   -- only read by Ledger.Crowns

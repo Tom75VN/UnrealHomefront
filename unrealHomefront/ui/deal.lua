@@ -9,10 +9,11 @@ local Deal = {}
 Window.Deal = Deal
 
 local GOODS = { "Iron", "Wood", "Supplies" }
-local SIDE = Card.SIDE
 
 local card, place, info, actions
-local facts, results = {}, {}
+local facts = {}
+local wide, tight = {}, {}          -- the three facts of a card without the box, and of an order with it
+local total, reserve                -- what it comes to; for an order of one's own, what is set aside
 local one, two                      -- one number in the middle; the goods, the units and the price
 local current, chosen, status       -- the entry shown, what the player has chosen, its state in words
 
@@ -32,32 +33,37 @@ end
 
 -- back: returns to the list.
 function Deal.Build(view, back)
+  local SIDE = Card.SIDE
   card = Kit.Panel(view, 0, 0, Kit.WIDTH, Kit.HEIGHT)
   Kit.Button(card, 12, -5, 140, L("BACK"), back, false, 26)
   local left, right = Card.Column(card, 1), Card.Column(card, 2)
   place = Card.Place(left)
   Kit.Line(left, 12, 8 - Card.FACTS, SIDE)
-  for index = 1, 3 do
-    facts[index], results[index] = Card.Fact(left, index, index == 1), Card.Fact(right, index, true, index == 3)
+  for list, high in pairs({ [wide] = Card.FACT, [tight] = false }) do
+    list.view = Kit.View(left, 0, 0, 12 + SIDE, Kit.HEIGHT)
+    for index = 1, 3 do list[index] = Card.Fact(list.view, index, high or nil) end
   end
   -- In the middle of what is above the line: 48 + (160 - 80) / 2 = 88.
+  local middle = -Card.TOP - math.floor((Card.FACTS - 8 - Card.TOP - 80) / 2)
   one = Kit.View(right, 0, 0, 12 + SIDE, Kit.HEIGHT)
   for kind, names in pairs({ units = Card.UNITS, price = Card.CENTS }) do
     local frame = Kit.View(one, 0, 0, 12 + SIDE, Kit.HEIGHT)
-    one[kind] = Card.Number(frame, 12, -88, SIDE, names, function(value, slides) Change(kind, value, slides) end)
+    one[kind] = Card.Number(frame, 12, middle, SIDE, names, function(value, slides) Change(kind, value, slides) end)
     one[kind].frame = frame
   end
   Kit.Line(one, 12, 8 - Card.FACTS, SIDE)
-  -- 48, the goods, 16, 80 for the units, 16, 80 for the price: 270.
+  total = Card.Total(one, nil, nil, Card.FACT)
+  -- 48, the goods, 16, 80 for the units, 16, 80 for the price: 270; what is set aside from 280.
   two = Kit.View(right, 0, 0, 12 + SIDE, Kit.HEIGHT)
   two.goods = {}
-  local wide = (SIDE - 2 * 8) / 3
+  local third = (SIDE - 2 * 8) / 3
   for index, name in ipairs(GOODS) do
-    two.goods[name] = Kit.Choice(two, 12 + (index - 1) * (wide + 8), Skin.TextIcon(name) .. " " .. L(name),
-      function() Change("resource", name) end, wide, -Card.TOP, 30)
+    two.goods[name] = Kit.Choice(two, 12 + (index - 1) * (third + 8), Skin.TextIcon(name) .. " " .. L(name),
+      function() Change("resource", name) end, third, -Card.TOP, 30)
   end
   two.units = Card.Number(two, 12, -94, SIDE, Card.UNITS, function(value, slides) Change("units" .. two.resource, value, slides) end)
   two.price = Card.Number(two, 12, -190, SIDE, Card.CENTS, function(value, slides) Change("price" .. two.resource, value, slides) end)
+  reserve = Card.Total(two, true)
   info = Card.Info(card)
   info:SetText(L("RETURNED"))
   actions = Card.Actions(card)
@@ -69,6 +75,9 @@ local function Form(kind)
   Kit.Shown(one, kind)
   Kit.Shown(two, not kind)
   Kit.Shown(info, not kind)
+  Kit.Shown(wide.view, kind)
+  Kit.Shown(tight.view, not kind)
+  facts = kind and wide or tight
   for _, name in ipairs({ "units", "price" }) do Kit.Shown(one[name].frame, name == kind) end
 end
 
@@ -126,11 +135,9 @@ function cards.ownorder(item)
   local price = Chosen("price" .. resource, same and order.price or least + 9, least, highest)
   two.units.Set(string.format(L("QTY"), Amount(units, resource)), units, 1, most)
   two.price.Set(string.format(L("PRICE_EACH"), Money(price)), price, least, highest)
-  local total = Trade.Total(units, price)
-  results[1].Set()
-  results[2].Set()
-  results[3].Set("Crowns", L("SET_ASIDE"), room >= 1 and Crowns(Whole(total)) or "-")
-  local short = total - (open and Trade.Total(order.left, order.price) or 0) > (UH.Purse.Get("Crowns") or 0)
+  local cost = Trade.Total(units, price)
+  reserve.Set(L("SET_ASIDE"), room >= 1 and Whole(cost))
+  local short = cost - (open and Trade.Total(order.left, order.price) or 0) > (UH.Purse.Get("Crowns") or 0)
   Publish(order, open, not same or order.left ~= units or order.price ~= price,
     room < 1 and "storage" or short and "crowns" or nil,
     function() return Deals.Order(item.place, item.business, item.slot, resource, units, price) end,
@@ -150,16 +157,16 @@ function cards.ownoffer(item)
   facts[1].Set(Pays(best, where))
   facts[2].Set(item.resource, L("STOCK"),
     Amount(Trade.Free(state, item.owner, item.resource, own.business.stock[item.resource] or 0), item.resource))
-  facts[3].Set()
+  facts[3].Set("Trade", others[1] and string.format(L("OTHERS_FROM"), #others) or L("OTHERS_NONE"),
+    others[1] and Crowns(Money(others[1])) or "")
 
   local most = Trade.MaxPrice(UH.Network.Zone(item.place), item.resource)
   local price = Chosen("price", open and offer.price or Trade.Advised(best), 1, most)
   one.price.Set(string.format(L("PRICE_EACH"), Money(price)), price, 1, most)
   local tax = price / 100 * UH.Settings.money.taxPercent / 100
-  results[1].Set("Trade", others[1] and string.format(L("OTHERS_FROM"), #others) or L("OTHERS_NONE"),
-    others[1] and Crowns(Money(others[1])) or "")
-  results[2].Set("Maintenance", string.format(L("HAUL_TAX"), UH.Settings.money.taxPercent), Crowns(string.format("-%.2f", tax)))
-  results[3].Set("Crowns", L("RECEIVE_ONE"), Crowns(string.format("+%.2f", price / 100 - tax)), Kit.GREEN)
+  total.Set(L("RECEIVE_ONE"), string.format("%.2f", price / 100 - tax))
+  total.Explain(1, L("PRICE_ONE"), Crowns(Money(price)))
+  total.Explain(2, string.format(L("HAUL_TAX"), UH.Settings.money.taxPercent), Crowns(string.format("-%.2f", tax)))
   Publish(offer, open, not open or offer.price ~= price, nil,
     function() return Deals.Offer(item.place, item.resource, price) end,
     function() return Deals.Offer(item.place, item.resource, 0) end)
@@ -183,9 +190,9 @@ function cards.order(item)
   local units = Chosen("units", most, 1, most)
   one.units.Set(string.format(L("QTY"), Amount(units, resource)), units, 1, most)
   local quote, reason = Deals.QuoteDelivery(item.place, item.owner, item.business, item.slot, units)
-  results[1].Set("Coins", L("BEFORE_TAX"), quote and Crowns(Whole(quote.total)) or "-")
-  results[2].Set("Maintenance", string.format(L("HAUL_TAX"), UH.Settings.money.taxPercent), quote and Crowns(Whole(0 - quote.tax)) or "-")
-  results[3].Set("Crowns", L("HEAD_GET"), quote and Crowns("+" .. Whole(quote.net)) or "-", quote and Kit.GREEN)
+  total.Set(L("HEAD_GET"), quote and Whole(quote.net))
+  total.Explain(1, L("BEFORE_TAX"), quote and Crowns(Whole(quote.total)) or "-")
+  total.Explain(2, string.format(L("HAUL_TAX"), UH.Settings.money.taxPercent), quote and Crowns(Whole(0 - quote.tax)) or "-")
   if quote then actions.Say(string.format(L(here and "DELIVER_HERE" or "DELIVER_TO"), (Kit.Place(item.place))), here and Kit.GOLD or Kit.IVORY)
   else actions.Say(Kit.Reason(reason), Kit.RED) end
   actions.Set({ text = L("DELIVER") .. (quote and " " .. Whole(quote.quantity) or ""), run = quote and here and function()
@@ -218,10 +225,10 @@ function cards.offer(item)
   -- The same gain as in the list of the sellers.
   local best, where = Deals.BestPrice(resource)
   local gain = best * (1 - UH.Settings.money.taxPercent / 100) - offer.price / 100
-  results[1].Set(Pays(best, where))
-  results[2].Set("Trade", L("RESALE_ONE"), where and Crowns(string.format(gain > 0 and "+%.2f" or "%.2f", gain)) or "-",
+  total.Set(L("DEAL_PAY"), quote and Whole(quote.total))
+  total.Explain(1, select(2, Pays(best, where)))
+  total.Explain(2, L("RESALE_ONE"), where and Crowns(string.format(gain > 0 and "+%.2f" or "%.2f", gain)) or "-",
     where and gain > 0 and Kit.GREEN or nil)
-  results[3].Set("Crowns", L("DEAL_PAY"), quote and Crowns(Whole(quote.total)) or "-")
   local spot = L(item.business) .. " - " .. (Kit.Place(item.place))
   if quote then actions.Say(string.format(L(here and "BUY_HERE" or "BUY_AT"), spot), here and Kit.GOLD or Kit.IVORY)
   else actions.Say(Kit.Reason(reason), Kit.RED) end

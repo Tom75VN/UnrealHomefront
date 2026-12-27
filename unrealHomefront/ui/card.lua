@@ -10,15 +10,27 @@ Window.Card = Card
 
 -- Two columns of 353 in 746, with 8 + 24 + 8 between them. A column is 12 wider on its left:
 -- the margin of the panel, so that its icons and texts stand where those of a panel do.
-Card.SIDE = 353
-local SIDE = Card.SIDE
+local SIDE
 -- Down a card: 36 + 12, a picture, 8, its place, 8, a line, 8, three facts of 40 to 336, 8,
 -- a box of 24, 16, a sentence of 16, 8, then the actions of 34 and 8: 450.
 Card.TOP, Card.HIGH = 48, 88
-local STEP, TALL = Card.TOP + Card.HIGH + 8, 56
-Card.FACTS = STEP + TALL + 16
-local FACT = 40
-local INFO, WHY, ACTIONS = -344, -392, -408
+local TALL, FACT = 56, 40
+local STEP
+local INFO, WHY, ACTIONS
+-- Read when the page is made: a phone has its own size (ui/window_mobile.lua). The box, the sentence
+-- and the actions stay at the foot; the three facts, then the picture, share what a higher screen gives.
+function Card.Measure()
+  local more = Kit.Mobile() and Kit.HEIGHT - 450 or 0
+  FACT = 40 + math.min(8, math.floor(more / 3))
+  Card.HIGH = 88 + math.min(72, more - 3 * (FACT - 40))
+  STEP = Card.TOP + Card.HIGH + 8
+  Card.FACTS = STEP + TALL + 16
+  -- A fact of a card without the box: down to 16 above the sentence.
+  Card.FACT = Kit.Mobile() and math.min(56, math.floor((Kit.HEIGHT - 82 - Card.FACTS) / 3)) or FACT
+  SIDE = math.floor((Kit.WIDTH - 24 - 40) / 2)
+  Card.SIDE = SIDE
+  INFO, WHY, ACTIONS = 106 - Kit.HEIGHT, 58 - Kit.HEIGHT, 42 - Kit.HEIGHT
+end
 local SMALL = "GameFontHighlightSmall"
 local STEPS = { -100, -10, 10, 100 }
 -- What the four buttons of a number say: units, or hundredths of a Crown.
@@ -51,33 +63,51 @@ function Card.Place(column)
     local here = shown.here and state ~= "done"
     Skin.Cover(picture, shown.picture, shown.sides)
     Skin.Apply(icon, state == "done" and "Check" or shown.icon)
-    light(state == "now" and "RowSelected" or "RowNormal")
+    light(state == "now" and "RowWarm" or "RowNormal")
     label:SetText(shown.label)
     name:SetText(shown.name)
     Kit.Color(name, state == "done" and Kit.GREY or Kit.WHITE)
     detail:SetText(here and L("YOU_HERE") or shown.detail)
+    Kit.Fit(detail, SIDE - 44)
+    Kit.Fit(name, SIDE - 44)
     -- On the golden light grey is not read.
     Kit.Color(detail, here and Kit.GOLD or state == "now" and Kit.IVORY or Kit.GREY)
   end
   return place
 end
 
--- One of the three lines of a column. crowns: its value has the crown icon in it; large: it is
--- a key figure.
-function Card.Fact(column, index, crowns, large)
-  local y, right = -Card.FACTS - (index - 1) * FACT, 12 + SIDE - (crowns and Kit.OVER or 0)
-  local value, picture, name = Kit.Fact(column, nil, "", y, FACT, right)
-  if large then value = Middle(column, right, y - FACT / 2, "RIGHT", nil, "GameFontNormalLarge") end
+-- One of the three lines of a column, drawn as those of a list: a value is read with its name.
+-- high: Card.FACT on a card without the box.
+function Card.Fact(column, index, high)
+  local FACT = high or FACT
+  local row = Kit.View(column, 0, -Card.FACTS - (index - 1) * FACT, 12 + SIDE, FACT)
+  Kit.Stripe(row, index, 12, 0, SIDE, FACT)
+  local right = 12 + SIDE - 4
+  local plain, picture, name = Kit.Fact(row, nil, "", 0, FACT, right)
+  local crowned = Middle(row, right - Kit.OVER, -FACT / 2, "RIGHT")   -- with the crown icon in it
   local fact = {}
-  -- Without icon: nothing to say there.
+  -- Without icon: no such line.
   function fact.Set(icon, label, text, color)
-    Kit.Shown(picture, icon)
-    if icon then Skin.Apply(picture, icon) end
-    name:SetText(icon and label or "")
-    value:SetText(icon and text or "")
+    Kit.Shown(row, icon)
+    if not icon then return end
+    Skin.Apply(picture, icon)
+    name:SetText(label)
+    local value, other = plain, crowned
+    if string.find(text, "|T", 1, true) then value, other = crowned, plain end
+    other:SetText("")
+    value:SetText(text)
     Kit.Color(value, color or Kit.WHITE)
+    Kit.Fit(name, SIDE - 56 - (value:GetStringWidth() or 0))
   end
   return fact
+end
+
+-- The Crowns the card is about, as high as the three lines, or 56 high for a column that needs
+-- the place. bottom: where it ends, 336 as they do when nil.
+-- high: that of a fact, as for Card.Fact.
+function Card.Total(column, short, bottom, high)
+  local all = 3 * (high or FACT)
+  return Kit.Total(column, 12, (short and 56 or all) - (bottom or Card.FACTS + all), SIDE, short, all)
 end
 
 -- A number to choose, 80 high: what it is, four buttons and a slider. change(value, slides):

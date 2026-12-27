@@ -7,6 +7,9 @@ local OWN = {
   Crowns = false,
   Iron = UH.Settings.ironGathering.carryLimit,
   Supplies = UH.Settings.supplies.carryLimit,
+  Tools = UH.Settings.products.carryLimit,
+  Materials = UH.Settings.products.carryLimit,
+  Refugees = UH.Settings.refugees.carryLimit,   -- modules/refugees.lua
 }
 
 local Purse = {}

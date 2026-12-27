@@ -3,7 +3,7 @@ local S = UH.Settings
 local Business, Security = UH.Business, UH.Security
 
 -- Trade between players (GDD 10): purchase orders of workshops and forges, sale
--- offers of licences and transport orders. The ledger keeps them as "deals" of
+-- offers and transport orders of every business. The ledger keeps them as "deals" of
 -- the owner, one per tag. A business publishes a few orders or transports at
 -- once, in the slots "A", "B", "C":
 --   order<business><slot>  { resource, price, left, at, last, lastPrice, changed }
@@ -45,8 +45,8 @@ function Trade.Side(faction, class)
   return faction .. (CLASSES[class or ""] or "")
 end
 
--- The licence a raw material comes from.
-local SOURCE = { Gold = "mine", Iron = "mine", Food = "farm", Wood = "forest" }
+-- The business whose goods are sold and carried.
+local SOURCE = { Gold = "mine", Iron = "mine", Food = "farm", Wood = "forest", Tools = "forge", Materials = "workshop" }
 Trade.SOURCE = SOURCE
 
 local FIELDS = {
@@ -88,7 +88,7 @@ for _, slot in ipairs(SLOTS) do
   for _, business in ipairs({ "workshop", "forge" }) do
     TAGS["order" .. business .. slot] = { type = "order", business = business, slot = slot }
   end
-  for _, business in ipairs({ "mine", "farm", "forest" }) do
+  for _, business in ipairs({ "mine", "farm", "forest", "workshop", "forge" }) do
     TAGS["haul" .. business .. slot] = { type = "haul", business = business, slot = slot }
   end
 end
@@ -276,6 +276,7 @@ Trade.LINES = {
   M = { "owner", "resource", "units", "total" },              -- purchase by a merchant
   H = { "slot", "resource", "units", "reward", "to" },                -- transport published or removed (0)
   A = { "owner", "slot", "resource", "since" },                       -- transport accepted
+  L = { "owner", "slot", "resource", "since" },                       -- its goods loaded: only news, changes nothing
   G = { "owner", "slot", "resource", "since" },                       -- transport given up
   E = { "owner", "slot", "resource", "since", "units", "total" },     -- goods dropped: units sold, for total
   B = { "owner", "business", "resource", "units" },           -- the same goods, brought to a business of the owner
@@ -314,7 +315,9 @@ function Trade.Possible(world, line)
     return town ~= nil and MARKS[line.business] ~= nil and ORDERED[line.resource] ~= nil and SOURCE[line.resource] ~= nil
       and line.units >= 1 and line.units <= S.transport.maxUnits
   end
-  if not world.zones[line.place] or not SOURCE[line.resource] then return false end
+  -- A licence is in a zone, a workshop or a forge in a settlement.
+  local made = SOURCE[line.resource]
+  if not made or not (Business.IsLicence(made) and world.zones or world.settlements)[line.place] then return false end
   if kind ~= "F" and kind ~= "M" and not SLOT[line.slot] then return false end
   if kind == "F" then return line.price <= Trade.MaxPrice(zone, line.resource) end
   if kind == "M" then
@@ -443,6 +446,8 @@ function apply.A(state, line)
   if haul.carrier ~= "" then haul.barred = UH.Ledger.Hash(haul.carrier) end
   haul.carrier, haul.deadline = line.author, line.stamp + S.transport.seconds
 end
+
+function apply.L() end
 
 function apply.G(state, line)
   local haul, tag = about(state, line)

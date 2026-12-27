@@ -1,7 +1,8 @@
 local UH = UnrealHomefront
 
--- The icon over the head of the players who carry a transport. The client places
--- nothing over a player except a nameplate, so the icon hangs on it.
+-- The icon over the head of the players who carry a transport or have refugees with them,
+-- both side by side. The client places nothing over a player except a nameplate, so the icon
+-- hangs on it.
 --
 -- While a carrier is in the zone, the nameplates the player keeps off are switched on
 -- and hidden: they only tell where the carrier is. Those the player keeps on are left
@@ -223,7 +224,7 @@ local function Drop(entry)
 end
 
 -- A child of UIParent: unrealUI hides whatever else hangs from a plate.
-local function Hang(entry)
+local function Hang(entry, what)
   local icon, lift = entry.icon, entry.hidden and 0 or LIFT
   if not icon then
     icon = table.remove(free)
@@ -231,12 +232,20 @@ local function Hang(entry)
       made = made + 1
       icon = CreateFrame("Frame", "UnrealHomefrontCarrier" .. made, UIParent)
       icon:SetFrameStrata("BACKGROUND")
-      icon:SetWidth(SIZE)
       icon:SetHeight(SIZE)
-      UH.Skin.Icon(icon, "Transport", 0, 0, SIZE, SIZE, "OVERLAY")
+      icon.transport = UH.Skin.Icon(icon, "Transport", 0, 0, SIZE, SIZE, "OVERLAY")
+      icon.refugees = UH.Skin.Icon(icon, "Refugees", 0, 0, SIZE, SIZE, "OVERLAY")
     end
     entry.icon, entry.lift = icon, nil
     icon:Show()
+  end
+  if icon.what ~= what then
+    icon.what = what
+    icon:SetWidth(what == "both" and 2 * SIZE or SIZE)
+    UH.Window.Kit.Shown(icon.transport, what ~= "refugees")
+    UH.Window.Kit.Shown(icon.refugees, what ~= "transport")
+    icon.refugees:ClearAllPoints()
+    icon.refugees:SetPoint("TOPLEFT", icon, "TOPLEFT", what == "both" and SIZE or 0, 0)
   end
   if entry.lift == lift then return end
   entry.lift = lift
@@ -265,7 +274,7 @@ local function Update(now)
       if not entry.seen or name ~= entry.name or now >= entry.lookAt then
         entry.seen, entry.name, entry.lookAt = true, name, now + LOOK_SECONDS
         if Unwanted(entry) then Hide(entry) else Restore(entry) end
-        if name and carriers[name] then Hang(entry) else Drop(entry) end
+        if name and carriers[name] then Hang(entry, carriers[name]) else Drop(entry) end
       elseif entry.hidden and entry.overlay and entry.overlay:IsShown() then
         Hide(entry)
       end

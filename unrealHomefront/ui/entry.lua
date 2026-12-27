@@ -3,7 +3,8 @@ local L, Skin, Window = UH.L, UH.Skin, UH.Window
 
 -- How the window opens without typing /uh: a button while the player stands in a
 -- settlement, a mine, a farm or a forest, while an upkeep is late, in the zone of its
--- hunting mission, and all the time on a phone.
+-- hunting mission, and while refugees are with the character. A phone also has the logo
+-- on its screen (ui/hud.lua).
 local button
 
 -- Under the window of what is gathered, or Warfront's capture panel, while one is
@@ -28,7 +29,7 @@ local function Late()
 end
 
 -- The text of the button and what it opens; nil for no button.
-local function Offered()
+local function Subject()
   local core = UH.Core()
   if not core or not UH.Character() then return nil end
   local town = UH.Market.Here()
@@ -38,8 +39,16 @@ local function Offered()
   if here then return L(here.kind), "businesses", here end
   local hunt = UH.Hunt.Shown()
   if hunt then return string.format(L("HUNT_PROGRESS"), hunt.kills, UH.Settings.hunt.monsters), "prices", hunt.place end
-  if core.Mobile() then return L("HOMEFRONT") end
   return nil
+end
+
+-- The same with the refugees of the character, who alone are enough for a button.
+local function Offered()
+  local text, page, target = Subject()
+  local count = UH.Refugees.Count()
+  if count < 1 then return text, page, target end
+  if not text then return Window.Refugees(), "prices", UH.Market.Nearest() end
+  return text .. "   " .. Skin.TextIcon("Refugees") .. " " .. count, page, target
 end
 
 -- Once after each loading: production has stopped, and what remains to be done.
@@ -88,8 +97,7 @@ end
 -- nothing is gathered. With Warfront its panel already has the Gold, and grows at the
 -- bottom for the Iron; without it, one window of ours for both, in the same place.
 local IRON = "Iron"
--- Tints of a grey fill with relief: brighter than the colour seen.
-local FILLS = { Gold = { 1, 0.72, 0.15 }, Iron = { 0.45, 0.68, 1 }, Wood = { 0.7, 0.46, 0.24 }, Food = { 0.92, 0.2, 0.16 } }
+local FILLS = { Gold = "GaugeGold", Iron = "GaugeIron", Wood = "GaugeWood", Food = "GaugeRed" }
 local KINDS = { GOLD_MINE = "mine", FARM = "farm", FOREST = "forest" }
 local updateTold = false
 
@@ -97,34 +105,20 @@ local updateTold = false
 local function Gauge(parent, mobile, extension)
   local Kit = Window.Kit
   local gauge = { long = mobile and 211 or 176, size = mobile and 22 or 16, high = extension and 12 or 14,
-    edge = extension and 2 or 14 / 9, gap = mobile and 9 or 7, plain = extension ~= nil, told = false }
+    gap = mobile and 9 or 7, plain = extension ~= nil, told = false }
   local width = parent:GetWidth() - 16
   gauge.icon = Skin.Icon(parent, nil, 0, 0, gauge.size, gauge.size, "OVERLAY")
   -- No height on these texts: the client draws them at the top of it.
-  gauge.carried = Kit.Middle(parent, 0, 0, "LEFT", Kit.WHITE, "GameFontHighlightSmall")
+  gauge.carried = Window.Hud.Middle(parent, 0, 0, "LEFT", Kit.WHITE, "GameFontHighlightSmall")
   gauge.carried:ClearAllPoints()
   gauge.carried:SetPoint("LEFT", gauge.icon, "RIGHT", 4, 0)
-  gauge.bar = Kit.View(parent, 0, 0, gauge.long, gauge.high)
-  if extension then
-    local track = gauge.bar:CreateTexture(nil, "BACKGROUND")
-    track:SetAllPoints(gauge.bar)
-    extension.BarFrame(track)
-  else
-    Skin.Strip(gauge.bar, "BarTrack", gauge.high)
-    Skin.Rim(gauge.bar, gauge.high)
-  end
-  gauge.fill = gauge.bar:CreateTexture(nil, "ARTWORK")
-  gauge.fill:SetTexture("Interface\\AddOns\\unrealHomefront\\media\\bar")
-  -- In Warfront's panel, the same fill as its Gold bar.
-  if extension and extension.BarFill then extension.BarFill(gauge.fill) end
-  gauge.fill:SetPoint("TOPLEFT", gauge.bar, "TOPLEFT", gauge.edge, -gauge.edge)
-  gauge.fill:SetHeight(gauge.high - 2 * gauge.edge)
+  gauge.bar = Kit.Bar(parent, 0, 0, gauge.long, gauge.high, 0.8)   -- as Kit.Gauge, under a white text
   -- Half a unit up, as Warfront's number in its Gold bar.
-  gauge.left = Kit.Middle(gauge.bar, gauge.long / 2, 0.5 - gauge.high / 2, "CENTER", Kit.WHITE, "GameFontHighlightSmall")
+  gauge.left = Window.Hud.Middle(gauge.bar, gauge.long / 2, 0.5 - gauge.high / 2, "CENTER", Kit.WHITE, "GameFontHighlightSmall")
   local font, size = gauge.left:GetFont()
   if font and type(size) == "number" and size > 2 then gauge.left:SetFont(font, size - 2, "OUTLINE") end
   -- On one line: this client does not wrap a text reliably.
-  gauge.reason = Kit.Text(parent, 0, 0, width, "CENTER", Kit.RED, "GameFontHighlightSmall")
+  gauge.reason = Window.Hud.Text(parent, 0, 0, width, "CENTER", Kit.RED, "GameFontHighlightSmall")
   return gauge
 end
 
@@ -135,8 +129,6 @@ local function Fill(gauge, resource, owned, limit, level, stock, reason)
   if resource ~= gauge.resource then
     gauge.resource, gauge.owned, gauge.level, gauge.told = resource, nil, nil, false
     Skin.Apply(gauge.icon, resource)
-    local color = FILLS[resource]
-    gauge.fill:SetVertexColor(color[1], color[2], color[3])
   end
   if owned ~= gauge.owned or limit ~= gauge.limit then
     gauge.owned, gauge.limit = owned, limit
@@ -147,9 +139,9 @@ local function Fill(gauge, resource, owned, limit, level, stock, reason)
   if level ~= gauge.level or stock ~= gauge.stock then
     gauge.level, gauge.stock = level, stock
     gauge.left:SetText(whole(level) .. " / " .. whole(stock))
-    Kit.Shown(gauge.fill, level > 0)
-    if level > 0 then gauge.fill:SetWidth((gauge.long - 2 * gauge.edge) * math.min(1, level / stock)) end
   end
+  -- Each time: a gauge not written for a while was hidden, and does not slide (Skin.Fill).
+  gauge.bar.Set(level > 0 and level / stock or 0, FILLS[resource])
   if reason ~= gauge.told then
     gauge.told = reason
     if reason then gauge.reason:SetText(string.format(L("GATHER_" .. reason), L(resource))) end
@@ -201,7 +193,7 @@ local function BuildWindow(mobile)
   window:SetPoint("TOP", UIParent, "TOP", 0, mobile and -78 or -40)
   Skin.Box(window, "Panel", Skin.PANEL)
   local medal, icon = mobile and 68 or 36, mobile and 44 or 23
-  window.title = Kit.Text(window, 20, -19, window:GetWidth() - 40, "CENTER", Kit.GOLD, "GameFontNormal")
+  window.title = Window.Hud.Text(window, 20, -19, window:GetWidth() - 40, "CENTER", Kit.GOLD, "GameFontNormal")
   window.medal = window:CreateTexture(nil, "ARTWORK")
   Skin.Apply(window.medal, "Medallion")
   window.medal:SetWidth(medal)
@@ -294,7 +286,7 @@ local function Show()
     button:SetHeight(height)
     Skin.Strip(button, "Entry", height)
     -- Given no size: it stays on one line, can be measured and sits in the middle.
-    button.label = Window.Kit.Middle(button, 0, 0, "CENTER", Window.Kit.GOLD)
+    button.label = Window.Hud.Middle(button, 0, 0, "CENTER", Window.Kit.GOLD)
     button.label:ClearAllPoints()
     button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
     button:SetScript("OnClick", function() Window.Open(button.page, button.target) end)

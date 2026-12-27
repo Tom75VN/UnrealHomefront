@@ -1,50 +1,57 @@
 local UH = UnrealHomefront
 
--- The players who carry a transport, and in which zone, for the icon over their
--- head (ui/carrier.lua).
+-- The players who carry a transport or have refugees with them, and in which zone, for the
+-- icon over their head (ui/carrier.lua).
 --
--- One line, "T,<map key>,<A or H>": when a transport is accepted, in each new zone,
--- and every REMIND_SECONDS for those who were not there. "T,-" when it is over. It
--- changes nothing in the ledger: a false line only shows a false icon.
+-- One line, "T,<map key>,<A or H>" for a transport, with ",r" for refugees or ",b" for both:
+-- when it starts, in each new zone, and every REMIND_SECONDS for those who were not there.
+-- "T,-" when nothing is left. It changes nothing in the ledger: a false line only shows a
+-- false icon.
 local REMIND_SECONDS = 300
 local GAP_SECONDS = 20         -- between two lines, for who walks along a border
 local FORGET_SECONDS = 660     -- two reminders, one of them lost
 local MAX_CARRIERS = 60
 
+local WHAT = { [""] = "transport", [",r"] = "refugees", [",b"] = "both" }
+
 local Carrier = {}
 UH.Carrier = Carrier
 
-local others, count = {}, 0    -- [player] = { map, side, at }
-local told, toldAt             -- the map of our last line; nil when none is running
+local others, count = {}, 0    -- [player] = { map, side, what, at }
+local told, toldAt             -- our last line; nil when nothing is carried
+local lastMap
 local failed                   -- it did not leave after all
 
 local function Tell(now)
-  local map
-  if UH.Deals.Mission() then
+  local text
+  local transport, refugees = UH.Deals.Mission(), UH.Refugees.Count() > 0
+  if transport or refugees then
     -- Unknown in a building or an instance: the last one stands.
-    map = UH.Core().Position() or told
-    if not map then return end
+    lastMap = UH.Core().Position() or told and lastMap
+    if not lastMap then return end
+    text = lastMap .. "," .. UH.Core().Faction() .. (not refugees and "" or transport and ",b" or ",r")
   end
-  if map == told and not failed and (not map or now - toldAt < REMIND_SECONDS) then return end
+  if text == told and not failed and (not text or now - toldAt < REMIND_SECONDS) then return end
   if toldAt and now - toldAt < GAP_SECONDS or not UH.Connected() then return end
   failed = false
-  if UH.Send("T", map and map .. "," .. UH.Core().Faction() or "-", function(left) failed = not left end) then
-    told, toldAt = map, now
+  if UH.Send("T", text or "-", function(left) failed = not left end) then
+    told, toldAt = text, now
   end
 end
 
 UH.OnMessage("T", function(fields, sender, now)
-  local _, _, map, side = string.find(fields, "^(%w+),([AH])$")
+  local _, _, map, side, what = string.find(fields, "^(%w+),([AH])(.*)$")
+  if what ~= "" and what ~= ",r" and what ~= ",b" then map = nil end
   local core = UH.Core()
   if not core or sender == core.Me() or fields ~= "-" and (not map or #map > 40) then return end
   local known = others[sender]
   if map and not known and count >= MAX_CARRIERS then return end
   count = count + (map and 1 or 0) - (known and 1 or 0)
-  others[sender] = map and { map = map, side = side, at = now } or nil
+  others[sender] = map and { map = map, side = side, what = WHAT[what], at = now } or nil
 end)
 
--- The carriers in the zone of the character: [player] = true, whether one is of its
--- faction, whether one is of the other. nil when there is none.
+-- The carriers in the zone of the character: [player] = "transport", "refugees" or "both",
+-- whether one is of its faction, whether one is of the other. nil when there is none.
 local near = {}
 function Carrier.Near(now)
   if count == 0 or IsInInstance() then return nil end
@@ -61,7 +68,7 @@ function Carrier.Near(now)
   local ally, enemy = false, false
   for name, carrier in pairs(others) do
     if carrier.map == Carrier.map then
-      near[name] = true
+      near[name] = carrier.what
       if carrier.side == core.Faction() then ally = true else enemy = true end
     end
   end

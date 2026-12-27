@@ -13,7 +13,7 @@ local SETTLEMENT_ATLAS = "Interface\\AddOns\\unrealHomefront\\media\\Textures\\U
 local COLORS = { A = { 0.35, 0.6, 1 }, H = { 1, 0.3, 0.25 } }
 local FACTIONS = { A = "ALLIANCE", H = "HORDE" }
 
--- The bars of the places: the matte colours of the window, without its frame, too heavy at this size.
+-- The gauges of the places: those of the window, in small.
 local BAR_WIDTH, BAR_HEIGHT = 30, 5  -- of Warfront's bar, before its zoom
 local UNDER, IRON_UNDER = 2, 8       -- below the number: its bar, then the Iron one
 local KINDS = { GOLD_MINE = "mine", FARM = "farm", FOREST = "forest" }
@@ -84,6 +84,8 @@ local function Part(tooltip, id)
   if settlement then
     local whole = Window.Kit.Whole
     tooltip:AddLine(string.format(L("POPULATION"), whole(settlement.population), whole(settlement.housing)), 1, 1, 1)
+    local party = Window.Kit.Party(settlement)
+    if party then tooltip:AddLine(party, 1, 0.82, 0) end
     tooltip:AddLine(Window.Kit.Security(UH.Hunt.Zone(id)), 1, 1, 1)
     local hunt = UH.Hunt.Current()
     if hunt and hunt.place == id then
@@ -251,55 +253,33 @@ local function DrawPins(left, top, right, bottom, zoom)
   end
 end
 
--- A fill and a dark rest, side by side on OVERLAY, since this client may not draw a
--- BACKGROUND under them in a child frame.
+-- On ARTWORK and OVERLAY, since this client may not draw a BACKGROUND in a child frame.
 local function Gauge(parent)
   local bar = CreateFrame("Frame", nil, parent)
-  bar:SetAllPoints(parent)
   bar:EnableMouse(false)
-  bar.back = bar:CreateTexture(nil, "OVERLAY")
-  bar.back:SetTexture("Interface\\Buttons\\WHITE8X8")
-  bar.back:SetVertexColor(11 / 255, 12 / 255, 13 / 255)
-  bar.fill = bar:CreateTexture(nil, "OVERLAY")
+  bar.track = Skin.Strip(bar, "MapTrack", BAR_HEIGHT, "ARTWORK")
+  bar.fill = Skin.Fill(bar, "MapGold", "OVERLAY")
   return bar
 end
 
 local function Paint(bar, resource)
-  Skin.Apply(bar.fill, "Map" .. resource)
+  Skin.Face(bar.fill.face, "Map" .. resource)
 end
 
--- under: how far below the number, before the scale.
-local function Set(bar, label, under, level, stock, scale)
+-- under: how far below the number, before the scale. id: the place; another one is shown at once.
+local function Set(bar, label, under, id, level, stock, scale)
   bar:Show()   -- before it is placed, as a pin
-  if bar.level ~= level or bar.stock ~= stock or bar.scale ~= scale then
+  if bar.scale ~= scale then
     local width, height = BAR_WIDTH * scale, BAR_HEIGHT * scale
-    local filled = width * level / stock
-    if level > 0 and filled < scale then filled = scale end
-    if bar.scale ~= scale then
-      -- Both shown before they are placed; which of them stays is said below.
-      bar.fill:Show()
-      bar.back:Show()
-      bar.fill:SetHeight(height)
-      bar.fill:ClearAllPoints()
-      bar.fill:SetPoint("TOPLEFT", label, "BOTTOM", -width / 2, -under * scale)
-      bar.back:SetHeight(height)
-      bar.back:ClearAllPoints()
-      bar.back:SetPoint("TOPRIGHT", label, "BOTTOM", width / 2, -under * scale)
-    end
-    bar.level, bar.stock, bar.scale = level, stock, scale
-    if filled > 0 then
-      bar.fill:SetWidth(filled)
-      bar.fill:Show()
-    else
-      bar.fill:Hide()
-    end
-    if width - filled > 0.01 then
-      bar.back:SetWidth(width - filled)
-      bar.back:Show()
-    else
-      bar.back:Hide()
-    end
+    bar.scale = scale
+    bar:SetWidth(width)
+    bar:SetHeight(height)
+    bar:ClearAllPoints()
+    bar:SetPoint("TOP", label, "BOTTOM", 0, -under * scale)
+    Skin.Ends(bar.track, height)
+    bar.fill.Size(width, height)
   end
+  bar.fill.Set(level > 0 and math.max(level / stock, 1 / BAR_WIDTH) or 0, id)   -- a little is seen
 end
 
 -- With Warfront: the Iron left in each Gold Mine, under its Gold bar.
@@ -332,7 +312,7 @@ local function Mines(map)
         -- Warfront moves its labels up and down the levels; a child does not follow.
         local above = entry.labelFrame:GetFrameLevel()
         if bar:GetFrameLevel() ~= above then bar:SetFrameLevel(above) end
-        Set(bar, entry.stockLabel, IRON_UNDER, level, stock, entry.stockBarScale or 1)
+        Set(bar, entry.stockLabel, IRON_UNDER, id, level, stock, entry.stockBarScale or 1)
       end
     end
   end
@@ -507,12 +487,12 @@ local function DrawSites(left, top, right, bottom, zoom)
         pin.text = text
         pin.label:SetText(text)
       end
-      Set(pin.bar, pin.label, UNDER, level, stock, 1)
+      Set(pin.bar, pin.label, UNDER, pin.id, level, stock, 1)
       if pin.mine then
         local iron, full = UH.Iron.Left(pin.id)
         if iron then
           pin.ironText = iron .. "/" .. full
-          Set(pin.ironBar, pin.label, IRON_UNDER, iron, full, 1)
+          Set(pin.ironBar, pin.label, IRON_UNDER, pin.id, iron, full, 1)
         end
       end
     else
@@ -592,7 +572,7 @@ local function BuildNature()
   nature:EnableMouse(false)
   nature.back = Skin.Box(nature, "Panel", Skin.PANEL, "BORDER")
   for _, piece in ipairs(nature.back) do piece:SetVertexColor(1, 1, 1, NATURE_ALPHA) end
-  local Text, small = Window.Kit.Text, "GameFontHighlightSmall"
+  local Text, small = Window.Hud.Text, "GameFontHighlightSmall"
   Text(nature, 0, -6, NATURE_WIDTH, "CENTER", Window.Kit.HEADING, small):SetText(L("ZONE"))
   nature.shares = {}
   for index, resource in ipairs(NATURE) do
@@ -768,6 +748,13 @@ local function PlaceRoute(map)
     if view == 0 then route.view = nil end
   end
   if loaded then return end
+  -- Tools and Materials are loaded in the settlement of their workshop or forge.
+  local source = UH.World.settlements[mission.place]
+  if source then
+    local left, top = Project(view, source.map, source.x, source.y)
+    if left then SetMark(2, source.name, left, top) end
+    return
+  end
   local zone, kind = core.MapKey(UH.World.zones[mission.place].map), UH.Trade.SOURCE[mission.resource]
   local endWest, endNorth = UH.Market.Yards(UH.Maps[town.map], town.x, town.y)
   local count, nearest, best = 1, nil, nil

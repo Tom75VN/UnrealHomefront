@@ -4,14 +4,14 @@ local Kit = Window.Kit
 
 -- The drawer opened by the handle at the bottom of the window, as Warfront's: whether the
 -- news of the other players arrive. It slides out under the window, or on a phone, whose
--- window fills the screen, up from its bottom edge. The cloud at the top of the window tells the
--- same by its color alone.
+-- window fills the screen, up over the foot of the page, from a line of the menu
+-- (ui/window_mobile.lua). A cloud tells the same by its color alone.
 local Drawer = {}
 Window.Drawer = Drawer
 
 local MEDIA = "Interface\\AddOns\\unrealHomefront\\media\\"
 local OPENING, CLOSING = MEDIA .. "Sounds\\LeftGlueScreenPopUpShort.wav", MEDIA .. "Sounds\\LeftGlueScreenPopDownShort.wav"
-local WIDTH, HEIGHT, SPLIT = Kit.WIDTH, 100, 400
+local HEIGHT, SPLIT = 100, 400
 local SECONDS = 0.6         -- as long as the sounds
 local HANDLE_WIDTH, HANDLE_HEIGHT = 54, 20   -- under the message line, above the title of the drawer
 local SMALL = "GameFontHighlightSmall"
@@ -38,15 +38,8 @@ local function Ease(share)
   return 1
 end
 
--- On a phone the handle rides on the drawer, which would cover it.
-local function PlaceHandle()
-  handle:ClearAllPoints()
-  handle:SetPoint("BOTTOM", frame, "BOTTOMLEFT", 24 + WIDTH / 2, frame.mobile and (HEIGHT + Skin.WALL - 5) * position or 0)
-end
-
 -- The panel moves inside its clip: a scroll offset is limited by the client.
 local function Slide()
-  if frame.mobile then PlaceHandle() end
   Kit.Shown(clip, position > 0 or target > 0)
   panel:ClearAllPoints()
   panel:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, (frame.mobile and -1 or 1) * HEIGHT * (1 - position))
@@ -75,7 +68,7 @@ local function Line(x, y, key, icon)
   end
   line.label = Kit.Middle(panel, x + 52, y, "LEFT", Kit.IVORY, SMALL)
   line.label:SetText(L(key))
-  line.value = panel:CreateFontString(nil, "OVERLAY", SMALL)
+  line.value = Kit.Write(panel, SMALL)
   line.value:SetPoint("LEFT", line.label, "RIGHT", 4, 0)
   line.value:SetJustifyH("LEFT")
   function line.Set(text, color, dot)
@@ -153,12 +146,13 @@ local function RefreshChart(now)
 end
 
 local function Build()
+  local WIDTH = Kit.WIDTH
   clip = CreateFrame("ScrollFrame", "UnrealHomefrontDrawer", frame)
   clip:SetWidth(WIDTH)
   clip:SetHeight(HEIGHT)
-  -- On a phone it covers the page, above the stone wall; else it slides from under it.
+  -- On a phone it covers the page; else it slides from under the window.
   clip:SetFrameLevel((frame:GetFrameLevel() or 0) + (frame.mobile and 50 or 2))
-  if frame.mobile then clip:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 24, Skin.WALL)
+  if frame.mobile then clip:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", frame.pageX, frame.pageY - Kit.HEIGHT)
   else clip:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 24, 0) end
   scroll = CreateFrame("Frame", nil, clip)
   scroll:SetWidth(WIDTH)
@@ -176,6 +170,7 @@ local function Build()
   Skin.Icon(panel, "ResourceDivider", SPLIT, -42, 2, 50)
   lines.towns = Line(SPLIT, -48, "NEWS_TOWNS", "Sync")
   lines.version = Line(SPLIT, -66, "NEWS_VERSION")
+  lines.version.check = Skin.Icon(panel, "Check", SPLIT + 20, -58, 16)   -- in place of the dot when up to date
 
   Kit.Explain(Kit.Link(panel, 12, -39, SPLIT - 24, 18), Always, "NEWS", DescribeNews)
   Kit.Explain(Kit.Link(panel, 12, -75, SPLIT - 24, 18), Always, "NEWS_PLAYERS_TITLE", DescribePlayers)
@@ -242,22 +237,21 @@ end
 
 -- The arrow points where a click moves the drawer.
 local function PointArrow()
-  local down = (target == 0) == not frame.mobile
-  Skin.Apply(handle.arrow, down and "ArrowDown" or "ArrowUp")
+  if handle then Skin.Apply(handle.arrow, target == 0 and "ArrowDown" or "ArrowUp") end
 end
 
--- With the window.
-function Drawer.Handle(window)
-  frame = window
+-- With the window. button: what opens the drawer on a phone, a line of the menu.
+function Drawer.Handle(window, button)
+  frame, window.pull = window, button
+  if button then return end
   handle = Kit.Button(frame, 0, 0, HANDLE_WIDTH, "", function() Drawer.Toggle() end, false, HANDLE_HEIGHT)
-  PlaceHandle()
-  handle:SetFrameLevel((frame:GetFrameLevel() or 0) + (frame.mobile and 70 or 12))   -- above the drawer
-  local more = frame.mobile and -12 or -3
-  handle:SetHitRectInsets(more, more, more, 0)   -- easier to touch
+  handle:ClearAllPoints()
+  handle:SetPoint("BOTTOM", frame, "BOTTOMLEFT", 24 + Kit.WIDTH / 2, 0)
+  handle:SetFrameLevel((frame:GetFrameLevel() or 0) + 12)   -- above the drawer
+  handle:SetHitRectInsets(-3, -3, -3, 0)   -- easier to touch
   handle.arrow = Skin.Icon(handle, nil, (HANDLE_WIDTH - 16) / 2, -2, 16)
   PointArrow()
   frame.pull = handle
-  if frame.mobile then return end
   local enter, leave = handle:GetScript("OnEnter"), handle:GetScript("OnLeave")
   handle:SetScript("OnEnter", function()
     enter()
@@ -291,7 +285,9 @@ function Drawer.Refresh()
   else lines.towns.Set(L("NEWS_READY"), Kit.GREEN) end
   local newest = UH.Version.newest
   if newest then lines.version.Set(string.format(L("NEWS_OLD"), UH.version, newest), Kit.RED, Kit.RED)
-  else lines.version.Set(string.format(L("NEWS_LATEST"), UH.version), Kit.WHITE, Kit.GREEN) end
+  else lines.version.Set(string.format(L("NEWS_LATEST"), UH.version), Kit.WHITE) end
+  Kit.Shown(lines.version.icon, newest ~= nil)
+  Kit.Shown(lines.version.check, newest == nil)
 end
 
 -- Raises a window too low for the open drawer, never past the top of the screen.

@@ -44,6 +44,26 @@ function Deals.Get(place, owner, tag)
   return state and Trade.Deal(state, owner, tag), state
 end
 
+-- The businesses behind the sales now credited: the latest ones of the place, up
+-- to that amount.
+local function Sellers(place, me, amount)
+  local names, named = {}, {}
+  local lists = UH.Journal.Lists()
+  for _, line in ipairs(lists and lists.all or {}) do
+    if amount <= 0 then break end
+    if line.place == place and line.owner == me and (line.kind == "M" or line.kind == "E") then
+      local kind = Trade.SOURCE[line.resource]
+      if not named[kind] then
+        named[kind] = true
+        names[#names + 1] = L(kind)
+      end
+      amount = amount - line.total
+    end
+  end
+  if names[1] then return string.format(L("FROM_BUSINESS"), table.concat(names, ", ")) end
+  return L("FROM_SALE")   -- sales too old to be listed
+end
+
 -- The Crowns of the owner -------------------------------------------------------
 
 -- What is put aside follows what is open plus what was used: the rest comes back,
@@ -68,7 +88,7 @@ function Deals.Settle(say)
       end
       local paid, seen = account and account.paid or 0, Number(record.paid)
       if paid > seen then
-        local net, tax = Pay(paid - seen, L("FROM_BUSINESS"))
+        local net, tax = Pay(paid - seen, Sellers(place, me, paid - seen))
         record.paid = paid
         -- Another device may credit the same sale: kept apart (rules/cloud.lua).
         record.got = Number(record.got) + net
@@ -257,8 +277,9 @@ end
 -- the settlements of their zone, so that both players earn as much.
 function Deals.Advised(place, to, resource, units)
   local there, here = Deals.Worth(to, resource, units), nil
+  local home = UH.World.zones[place] or UH.World.settlements[place]
   for _, id in ipairs(UH.Market.List()) do
-    local worth = UH.World.settlements[id].map == UH.World.zones[place].map and Deals.Worth(id, resource, units)
+    local worth = UH.World.settlements[id].map == home.map and Deals.Worth(id, resource, units)
     if worth and (not here or worth > here) then here = worth end
   end
   local half = there and here and math.floor((there - here) / 20) * 10 or 0
@@ -308,7 +329,7 @@ function Deals.Mission()
   if type(mission) ~= "table" or not Trade.SOURCE[mission.resource] or type(mission.deadline) ~= "number"
       or type(mission.slot) ~= "string"
       or type(mission.to) ~= "string"
-      or not UH.World.zones[mission.place] or not Trade.Reaches(UH.World, mission.to, mission.resource) then return nil end
+      or not (UH.World.zones[mission.place] or UH.World.settlements[mission.place]) or not Trade.Reaches(UH.World, mission.to, mission.resource) then return nil end
   return mission
 end
 
@@ -349,7 +370,12 @@ function Deals.Load()
   local mission = Deals.Mission()
   if not mission then return nil, "closed" end
   if not UH.Owner.IsHere(mission.place, Trade.SOURCE[mission.resource]) then return nil, "elsewhere" end
-  mission.loaded = true
+  if not mission.loaded then
+    mission.loaded = true
+    -- Only news for the others (ui/journal.lua): a refusal does not stop the carrier.
+    UH.Network.Act({ kind = "L", place = mission.place, owner = mission.owner, slot = mission.slot,
+      resource = mission.resource, since = mission.since })
+  end
   return true
 end
 
@@ -367,7 +393,7 @@ function Deals.Unload()
     local quote, reason = Deals.QuoteLoad(mission.owner, mission.to, mission.resource, mission.units)
     if not quote and reason == "loading" then return nil, reason end
     if quote then
-      local line = { kind = "S", place = town, resource = mission.resource, quantity = quote.quantity, total = quote.total }
+      local line = { kind = UH.Business.MAKER[mission.resource] and "R" or "S", place = town, resource = mission.resource, quantity = quote.quantity, total = quote.total }
       if business then
         line = { kind = "B", place = town, owner = mission.owner, business = business, resource = mission.resource, units = quote.quantity }
       end
@@ -380,7 +406,8 @@ function Deals.Unload()
     slot = mission.slot, resource = mission.resource, since = mission.since, units = mission.sold.units, total = mission.sold.total })
   if not recorded then return nil, why end
   local net, tax = Pay(mission.reward, L("FROM_HAUL"))
-  UH.Score.Carried(mission.sold.units)
+  -- Tools and Materials bring no point.
+  if not UH.Business.MAKER[mission.resource] then UH.Score.Carried(mission.sold.units) end
   UH.Character().mission = nil
   return { net = net, tax = tax }
 end
@@ -449,8 +476,11 @@ function Deals.Slots()
       for _, resource in ipairs({ "Gold", "Iron", "Food", "Wood" }) do
         if Trade.SOURCE[resource] == own.kind then entry("offer", resource) end
       end
+    else
+      entry("offer", UH.Business.PRODUCT[own.kind])
+      for number in ipairs(Trade.SLOTS) do entry("order", nil, number) end
     end
-    for number in ipairs(Trade.SLOTS) do entry(licence and "haul" or "order", nil, number) end
+    for number in ipairs(Trade.SLOTS) do entry("haul", nil, number) end
   end
   return list
 end
@@ -539,16 +569,4 @@ function Deals.BestPrice(resource)
     elseif unit > best then best, where = unit, id end
   end
   return where and best or closed, where
-end
-
--- The settlement that pays the most for what the character carries: the quote and where,
--- or nil. The third value is true when all of them pay the same.
-function Deals.BestSale(resource)
-  local best, where, same = nil, nil, true
-  for index, id in ipairs(UH.Market.List()) do
-    local quote = UH.Market.Quote(id, resource, UH.Purse.Get(resource) or 0)
-    if index > 1 and (quote and quote.net) ~= (best and best.net) then same = false end
-    if quote and (not best or quote.net > best.net) then best, where = quote, id end
-  end
-  return best, where, same
 end

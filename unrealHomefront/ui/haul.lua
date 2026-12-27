@@ -8,13 +8,13 @@ local Middle, Whole = Kit.Middle, Kit.Whole
 local Haul = {}
 Window.Haul = Haul
 
--- Down the card: 36 + 8 + 24 (what it is) + 8 = 76, the columns to 396, 12, then the actions of 34 and 8.
-local TOP, BOTTOM = 76, 396
-local LEFT, RIGHT = 374, 356   -- 24 of margins, 16 between: 770
+-- Down the card: 36 + 8 + 24 (what it is) + 8 = 76, the columns to 380, 4, a sentence of 16, 8, then the
+-- actions of 34 and 8. On the right: two numbers of 80 with 16 between, 8, then 120: 380.
+local TOP = 76
+local BOTTOM, LEFT, RIGHT, LIST   -- 374 and 356 for 770: 24 of margins, 16 between
 local HEADS = TOP + 30         -- under the goods
 local ROW = 44
-local LIST = BOTTOM - HEADS - 24
-local GOODS = { "Gold", "Iron", "Food", "Wood" }
+local GOODS = { "Gold", "Iron", "Food", "Wood", "Tools", "Materials" }
 local SMALL = "GameFontHighlightSmall"
 
 local card, form, carried
@@ -84,6 +84,7 @@ local function BuildForm()
   for index = 1, 2 do
     local button
     button = Kit.Choice(form, 12 + (index - 1) * (wide + 8), "", function() Change("resource", button.resource) end, wide, -TOP, 30)
+    if Kit.Mobile() then Kit.Font(button.label, SMALL) end
     form.goods[index] = button
   end
   form.onlyIcon = Skin.Icon(form, nil, 24, -TOP - 3, 24)   -- above those of the places
@@ -100,14 +101,9 @@ local function BuildForm()
   form.side = side
   form.units = Card.Number(side, 0, -TOP, RIGHT, Card.UNITS, Kept(function() return "units" .. shown.resource end))
   form.reward = Card.Number(side, 0, -TOP - 96, RIGHT, Card.UNITS, Kept(function() return "reward" end))
-  Kit.Line(side, 0, -TOP - 184, RIGHT)
-  local y = -TOP - 192
-  form.sale, form.saleIcon, form.saleName = Kit.Fact(side, "Coins", "", y, 28, RIGHT - Kit.OVER)
-  form.cost = Kit.Fact(side, "Transport", L("HAUL_COST"), y - 28, 28, RIGHT - Kit.OVER)
-  form.keepName = select(3, Kit.Fact(side, "Crowns", "", y - 56, 28, RIGHT))
-  form.keep = Middle(side, RIGHT - Kit.OVER, y - 70, "RIGHT", nil, "GameFontNormalLarge")
-  form.why = Middle(side, 0, y - 97, "LEFT")
-  form.also = Middle(side, 0, y - 115, "LEFT", Kit.IVORY)
+  -- On a phone the knob of the slider and the sentence below need more space: 112 high, 4 higher.
+  if Kit.Mobile() then form.total = Kit.Total(side, 0, 116 - BOTTOM, RIGHT, nil, 112)
+  else form.total = Kit.Total(side, 0, 120 - BOTTOM, RIGHT) end
   -- Instead of all that, when nothing can leave: why, and what to do.
   form.none = Middle(form, x + RIGHT / 2, -210, "CENTER", Kit.RED)
   form.noneMore = Middle(form, x + RIGHT / 2, -228, "CENTER", Kit.IVORY)
@@ -127,9 +123,11 @@ end
 
 -- back: returns to the list.
 function Haul.Build(view, back)
+  BOTTOM, LEFT = Kit.HEIGHT - 70, math.floor(374 * Kit.WIDTH / 770)
+  RIGHT, LIST = Kit.WIDTH - 40 - LEFT, BOTTOM - HEADS - 24
   card = Kit.Panel(view, 0, 0, Kit.WIDTH, Kit.HEIGHT)
   Kit.Button(card, 12, -5, 140, L("BACK"), back, false, 26)
-  card.state = Kit.Info(card, 12, -44, Kit.WIDTH - 24, 16, 40)
+  card.state = Kit.Info(card, 12, -44, Kit.WIDTH - 24, 24, 48)   -- as the places under it
   BuildForm()
   BuildCarried()
   return card
@@ -199,7 +197,7 @@ local function RefreshPlaces(places, resource, units, to)
         detail = string.format(L("SETTLEMENT_PAYS"), string.format("%.2f", UH.Sale.Unit(UH.Market.State(town), resource)))
       end
       row.detail:SetText(detail)
-      -- On the golden light grey is not read; why the place chosen takes nothing is said on the right too.
+      -- On the golden light grey is not read; why the place chosen takes nothing is said under the list too.
       Kit.Color(row.detail, id == to and Kit.IVORY or problem and Kit.ORANGE or Kit.GREY)
       row.value:SetText(net and not business and Crowns(net) or "")
       Kit.Color(row.value, net == best and best > least and Kit.GREEN or Kit.WHITE)
@@ -214,13 +212,10 @@ local function RefreshResult(resource, units, reward, to, short)
   local town, business = Trade.Where(to)
   local net, taken = Quote(to, resource, units)
   local gain = business and (Deals.Worth(to, resource, units) or 0) or net or 0
-  Skin.Apply(form.saleIcon, business and Kit.ICONS[business] or "Coins")
-  form.saleName:SetText(L(business and "HAUL_WORTH" or "HAUL_SALE"))
-  form.sale:SetText(Crowns(gain))
-  form.cost:SetText(Crowns(-reward))
-  form.keepName:SetText(L(business and "HAUL_SAVE" or "HAUL_KEEP"))
-  form.keep:SetText(Crowns(gain - reward))
-  Kit.Color(form.keep, gain >= reward and Kit.GREEN or Kit.RED)
+  local loss = gain < reward
+  form.total.Set(L(loss and "HAUL_LOSE" or business and "HAUL_SAVE" or "HAUL_KEEP"), Whole(math.abs(gain - reward)), loss)
+  form.total.Explain(1, L(business and "HAUL_WORTH" or "HAUL_SALE"), Crowns(gain))
+  form.total.Explain(2, L("HAUL_COST"), Crowns(-reward))
   local why, also, color = L("HAUL_NOW"), "", Kit.ORANGE
   if short then
     why, color = L("WHY_crowns"), Kit.RED
@@ -232,9 +227,7 @@ local function RefreshResult(resource, units, reward, to, short)
   else
     color = Kit.IVORY
   end
-  form.why:SetText(why)
-  form.also:SetText(also)
-  Kit.Color(form.why, color)
+  form.actions.Say(also ~= "" and why .. " " .. also or why, color)
 end
 
 local function RefreshForm(own, haul)
@@ -271,6 +264,7 @@ local function RefreshForm(own, haul)
 
   local ready, short = most >= 1, false
   Kit.Shown(form.side, ready)
+  if not ready then form.actions.Say("", Kit.IVORY) end
   form.none:SetText(ready and "" or Kit.Reason(reason))
   form.noneMore:SetText(not ready and (reason == "empty" and L("HAUL_FILL") or reason ~= "loading" and L("HAUL_OTHER")) or "")
   local reward = 0

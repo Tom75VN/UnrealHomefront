@@ -8,9 +8,10 @@ local Window = { pages = {} }
 UH.Window = Window
 
 local NAME = "UnrealHomefrontWindow"
--- The tabs stand outside the board: wooden signs, whose straps go around its right post.
+-- The tabs stand outside the board: wooden signs, whose straps go around its right post. Seven
+-- between the corner of the roof, which ends at 72, and the stone at 590: 76 + 6 x 72 + 70 = 578.
 local HEIGHT, BOARD, MARGIN, TOP = 610, 818, 24, 124
-local TAB_LEFT, TAB_TOP, TAB_WIDTH, TAB_HEIGHT, TAB_STEP = BOARD - 21, 98, 142, 79, 81
+local TAB_LEFT, TAB_TOP, TAB_WIDTH, TAB_HEIGHT, TAB_STEP = BOARD - 21, 76, 142, 70, 72
 local TAB_CENTER = 74   -- of the icon and the name: the wood between the straps and the point
 local WIDTH = TAB_LEFT + TAB_WIDTH
 local INNER = BOARD - 2 * MARGIN
@@ -20,12 +21,16 @@ local HELD = { "Crowns", "Gold", "Iron", "Wood", "Food", "Supplies" }
 local GOLD, WHITE, GREY = { 1, 0.82, 0 }, { 1, 1, 1 }, { 0.6, 0.6, 0.6 }
 local RED, GREEN, ORANGE = { 1, 0.35, 0.3 }, { 0.3, 1, 0.3 }, { 1, 0.65, 0.2 }
 
--- WIDTH and HEIGHT are those of a page.
+-- WIDTH and HEIGHT are those of a page: on a phone they are known once the window is built, so a
+-- page reads them when it is made, never when its file loads.
 local Kit = { WIDTH = INNER, HEIGHT = 450, GOLD = GOLD, WHITE = WHITE, GREY = GREY, RED = RED, GREEN = GREEN, ORANGE = ORANGE }
 Window.Kit = Kit
 -- The picture of each kind of business and of each faction (data/textures.lua).
-Kit.ICONS = { mine = "Mine", farm = "Farm", forest = "Forest", workshop = "Workshop", forge = "Forge" }
+Kit.ICONS = { mine = "Mine", farm = "Farm", forest = "Forest", workshop = "Workshop", forge = "Forge", tavern = "Tavern" }
 Kit.FACTIONS = { A = "Alliance", H = "Horde" }
+-- The emblem of a player, and the color of its name: blue for the Alliance, red for the Horde.
+Kit.SHIELDS = { A = "AllianceShield", H = "HordeShield" }
+Kit.SIDES = { A = { 0.4, 0.7, 1 }, H = { 1, 0.42, 0.36 } }
 local POPULATION_ARROWS = { up = "TrendUp", down = "TrendDown", still = "TrendStable", full = "TrendStable" }
 
 Kit.IVORY = { 1, 0.94, 0.78 }
@@ -33,6 +38,13 @@ Kit.HEADING = { 1, 0.86, 0.36 }
 
 local frame, host
 local shown = "home"   -- the page
+
+local function Mobile()
+  local core = UH.Core()
+  return core ~= nil and core.Mobile() and true or false
+end
+
+Kit.Mobile = Mobile
 
 -- Pieces ----------------------------------------------------------------------------
 
@@ -44,11 +56,62 @@ function Kit.Whole(value)
   return text
 end
 
+-- 35173 -> "35.2k", for a gauge: two whole numbers would fill it. 942 stays "942", 123456 is "123k".
+function Kit.Short(value)
+  if value < 1000 then return Kit.Whole(value) end
+  return string.format(value < 99950 and "%.1fk" or "%.0fk", value / 1000)
+end
+
+-- A phone writes its fonts half larger than a PC (18, 16 and 24 for 12, 10 and 16): in the window
+-- they have the sizes of Warfront's, and a stock font, the only one whose size can be set.
+local SIZES = { GameFontHighlightSmall = 12, GameFontNormalLarge = 17 }
+-- font: the one it was made with, or another later, whose color it then takes.
+function Kit.Font(text, font)
+  if text.font == font then return text end
+  if text.font then
+    text:SetFontObject(font == "GameFontHighlightSmall" and GameFontHighlightSmall or font == "GameFontNormalLarge" and GameFontNormalLarge
+      or GameFontHighlight)
+  end
+  text.font = font
+  if Mobile() then
+    local path = text:GetFont()
+    if type(path) ~= "string" or not string.find(string.lower(path), "^fonts[\\/]") then path = "Fonts\\FRIZQT__.TTF" end
+    text.path, text.size, text.drawn = path, SIZES[font] or 14, nil
+    text:SetFont(path, text.size)
+    text:SetShadowOffset(1, -1)
+  end
+  return text
+end
+-- On a phone, a text longer than its room is written smaller, as in Warfront's window: some
+-- language is always longer. Never cut.
+function Kit.Fit(text, room)
+  room = room or text.room
+  if not text.size then return end
+  if text.drawn then text:SetFont(text.path, text.size) end
+  text.drawn = nil
+  local width = text:GetStringWidth() or 0
+  if width <= room then return end
+  text.drawn = math.max(10, math.floor(text.size * room / width * 10) / 10)
+  text:SetFont(text.path, text.drawn)
+end
+-- A text of the window, or with the size of the game for what lies on the screen (Window.Hud).
+local function Write(parent, font, own)
+  font = font or "GameFontHighlight"
+  local text = parent:CreateFontString(nil, "OVERLAY", font)
+  return own and text or Kit.Font(text, font)
+end
+Kit.Write = Write
+
+-- The same for a text on the line of another, that both hold in room.
+function Kit.Beside(text, other, room)
+  if text.size then Kit.Fit(text, room - 6 - (other:GetStringWidth() or 0)) end
+end
+
 -- One line, aligned in a place of this width. The text is never given that width: the
 -- client would cut a longer one with "...". The anchor holds the alignment.
 local ANCHORS = { LEFT = { "TOPLEFT", 0 }, CENTER = { "TOP", 0.5 }, RIGHT = { "TOPRIGHT", 1 } }
-function Kit.Text(parent, x, y, width, align, color, font)
-  local text = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
+function Kit.Text(parent, x, y, width, align, color, font, own)
+  local text = Write(parent, font, own)
   local anchor = ANCHORS[align or "LEFT"]
   text:SetPoint(anchor[1], parent, "TOPLEFT", x + anchor[2] * width, y)
   text:SetHeight(font == "GameFontNormalLarge" and 20 or 16)
@@ -59,12 +122,115 @@ end
 
 -- One line whose middle is at x, y (LEFT: whose left is at x). This client draws a text at
 -- the top of the height it is given, so none is given here.
-function Kit.Middle(parent, x, y, align, color, font)
-  local text = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
+function Kit.Middle(parent, x, y, align, color, font, own)
+  local text = Write(parent, font, own)
   text:SetPoint(align or "CENTER", parent, "TOPLEFT", x, y)
   text:SetJustifyH(align or "CENTER")
   if color then Kit.Color(text, color) end
   return text
+end
+
+-- For the notices, the button and the map, outside the window.
+Window.Hud = {
+  Text = function(parent, x, y, width, align, color, font) return Kit.Text(parent, x, y, width, align, color, font, true) end,
+  Middle = function(parent, x, y, align, color, font) return Kit.Middle(parent, x, y, align, color, font, true) end,
+}
+
+-- A sentence that may need a second line on a phone, under the first; on a PC one line, as
+-- Kit.Middle. Cut here: the client cuts inside a word. Chinese has no spaces: any sign may start
+-- a line, but not these.
+local STEP, CLOSING = 17, "，。：；！？）、"
+local ruler
+local function Long(text, font)
+  if not ruler then
+    local hidden = Kit.View(frame, 0, 0, 1, 1)
+    hidden:Hide()
+    ruler = Kit.Text(hidden, 0, 0, 1)
+  end
+  Kit.Font(ruler, font or "GameFontHighlight")
+  ruler:SetText(text)
+  local width = ruler:GetStringWidth()
+  if type(width) == "number" and width > 0 then return width end
+  return select(2, string.gsub(text, "[^\128-\191]", "")) * 7   -- not drawn yet
+end
+local function Cut(text, width, font)
+  local lines, line = {}, ""
+  local function Add(space, word)
+    local longer = line .. (line ~= "" and space or "") .. word
+    if line ~= "" and Long(longer, font) > width then
+      lines[#lines + 1] = line
+      longer = word
+    end
+    line = longer
+  end
+  if Long(text, font) <= width then return { text } end
+  for space, chunk in string.gmatch(text, "( *)([^ ]+)") do
+    if string.find(chunk, "|", 1, true) or not string.find(chunk, "[\227-\233]") then
+      Add(space, chunk)
+    else
+      local run = ""
+      for sign in string.gmatch(chunk, "[%z\1-\127\194-\244][\128-\191]*") do
+        if #sign == 3 and run ~= "" and not string.find(CLOSING, sign, 1, true) then
+          Add(space, run)
+          space, run = "", ""
+        end
+        run = run .. sign
+      end
+      Add(space, run)
+    end
+  end
+  lines[#lines + 1] = line
+  return lines
+end
+-- Two lines, the second one from the start of a sentence: better than its last word alone. nil when
+-- one of them is too long.
+local function Halves(text, width, font)
+  local from = 1
+  while true do
+    local dot, stop = string.find(text, "%. +", from)
+    local sign, last = string.find(text, "。", from, true)
+    if sign and (not dot or sign < dot) then dot, stop = last, last end
+    if not dot or stop >= #text then return nil end
+    local one, two = string.sub(text, 1, dot), string.sub(text, stop + 1)
+    if Long(one, font) <= width and Long(two, font) <= width then return { one, two } end
+    from = stop + 1
+  end
+end
+function Kit.Sentence(parent, x, y, width, align, color, font)
+  if not Mobile() then return Kit.Middle(parent, x, y, align, color, font) end
+  local sentence, labels, on = { lines = 0 }, {}, true
+  local function Draw()
+    for index, label in ipairs(labels) do Kit.Shown(label, on and index <= sentence.lines) end
+  end
+  function sentence:SetText(text)
+    text = text or ""
+    if text == sentence.text then return end
+    sentence.text = text
+    -- Two lines at most: smaller when a language needs more.
+    local size, base = 14, 14
+    local lines = text == "" and {} or Cut(text, width, font)
+    while #lines > 2 and size > 10 do
+      size = size - 0.5
+      lines = Cut(text, width * base / size, font)
+    end
+    if #lines == 2 and size == base then lines = Halves(text, width, font) or lines end
+    for index, line in ipairs(lines) do
+      if not labels[index] then
+        labels[index] = Kit.Middle(parent, x, y - (index - 1) * STEP, align, color, font)
+      end
+      labels[index]:SetText(line)
+      Kit.Fit(labels[index], width)
+    end
+    sentence.lines = #lines
+    Draw()
+  end
+  function sentence:SetTextColor(...)
+    color = { ... }
+    for _, label in ipairs(labels) do label:SetTextColor(...) end
+  end
+  function sentence:Show() on = true Draw() end
+  function sentence:Hide() on = false Draw() end
+  return sentence
 end
 
 function Kit.Color(text, color)
@@ -105,6 +271,14 @@ function Kit.SetPopulationBar(bar, settlement, trend)
   bar.text:SetText(text)
 end
 
+-- Paid time left: calm, the colour of the place it is written in, while more than 40 % of a
+-- week remains; then from orange to red at none.
+function Kit.PaidColor(text, days, calm)
+  local share = math.max(0, days / (0.4 * UH.Settings.business.upkeepDays))
+  if share > 1 then return Kit.Color(text, calm) end
+  text:SetTextColor(1, ORANGE[2] * share + RED[2] * (1 - share), ORANGE[3] * share + RED[3] * (1 - share))
+end
+
 -- From red at 0 % to green at 100 %, through yellow.
 function Kit.HappinessColor(text, percent)
   local share = math.max(0, math.min(1, percent / 100))
@@ -135,13 +309,15 @@ local function Touch(button, face, style, click)
   button:SetScript("OnClick", click)
 end
 
+Kit.Touch = Touch
+
 local function Styles(name)
   return { Normal = name .. "Normal", Hover = name .. "Hover", Pressed = name .. "Pressed", Disabled = name .. "Disabled" }
 end
 local MAIN, SIDE, CHOICE, CLOSE = Styles("Primary"), Styles("Secondary"), Styles("Secondary"), Styles("Close")
 CHOICE.Disabled, CLOSE.Disabled = "QuantitySelected", nil
 
-local function Plain(parent, x, y, width, height)
+function Kit.Plain(parent, x, y, width, height)
   local button = CreateFrame("Button", nil, parent)
   button:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
   button:SetWidth(width)
@@ -149,8 +325,15 @@ local function Plain(parent, x, y, width, height)
   return button
 end
 
+-- On a phone a button is higher around the same middle, and touched up to its neighbours.
+local GROWN = { [26] = 32, [30] = 34, [34] = 38 }
+local Plain = Kit.Plain
 local function Labelled(parent, x, y, width, height, label, click, style, font)
-  local button = Plain(parent, x, y, width, height)
+  local more = Mobile() and GROWN[height] and (GROWN[height] - height) / 2 or 0
+  height = height + 2 * more
+  local button = Plain(parent, x, y + more, width, height)
+  button.more = more
+  if more > 0 then button:SetHitRectInsets(-4, -4, -2, -2) end
   local face, look = Skin.Strip(button, style.Normal, height), {}
   for state, piece in pairs(style) do look[state] = piece end
   Touch(button, function(name) Skin.Face(face, name) end, look, click)
@@ -185,6 +368,7 @@ end
 
 function Kit.Label(button, text)
   button.label:SetText(text)
+  if button.label.size then Kit.Fit(button.label, button.room or button:GetWidth() - 12) end
 end
 
 function Kit.Enabled(button, on)
@@ -200,10 +384,11 @@ end
 local function Marked(row, face, click)
   local style = { Normal = "RowNormal", Hover = "RowHover" }
   Touch(row, face, style, click)
-  -- Normal, Selected, Pending or Alert.
-  function row.Mark(state)
+  -- Normal, Selected, Pending, Alert or Urgent; urgency goes with the last one, 0 to 1.
+  function row.Mark(state, urgency)
     local name = "Row" .. state
-    if style.Normal == name then return end
+    if style.Normal == name and row.urgency == urgency then return end
+    row.urgency = urgency
     style.Normal, style.Hover = name, state == "Normal" and "RowHover" or name
     row.Paint()
   end
@@ -214,6 +399,20 @@ local function Flat(parent, x, y, width, height, layer)
   local flat = Skin.Icon(parent, nil, x, y, width, height, layer)
   flat:SetTexture("Interface\\Buttons\\WHITE8X8")
   return flat
+end
+
+-- A dark plate behind a text written on a bright picture. Set(width) from its right edge, 0 hides it.
+function Kit.Plate(parent, right, y, height)
+  local plate = Flat(parent, right - 1, y, 1, height, "ARTWORK")
+  plate:SetVertexColor(0, 0, 0, 0.65)
+  plate:Hide()
+  return function(width)
+    if width <= 0 then plate:Hide() return end
+    plate:ClearAllPoints()
+    plate:SetPoint("TOPLEFT", parent, "TOPLEFT", right - width, y)
+    plate:SetWidth(width)
+    plate:Show()
+  end
 end
 
 -- Something good to know, never a refusal to act: a blue box with its icon, its text on one line.
@@ -243,7 +442,11 @@ end
 
 -- The light behind a line of a list that tells its state; none for RowNormal. It is made the
 -- first time it is needed: most lines never have one.
-local LIGHTS = { RowHover = "LightHover", RowSelected = "LightSelected", RowPending = "LightPending", RowAlert = "LightAlert" }
+-- RowSelected is the violet of RowOwn, very light; RowUrgent is the orange of RowWarm, turned to
+-- red as row.urgency goes from 0 to 1.
+local LIGHTS = { RowHover = "LightHover", RowSelected = "LightOwn", RowPending = "LightPending", RowAlert = "LightAlert",
+  RowUrgent = "LightSelected", RowWarm = "LightSelected",
+  RowGold = "LightGold", RowSilver = "LightSilver", RowBronze = "LightBronze", RowOwn = "LightOwn" }
 function Kit.Tint(row, width, height)
   local face, lit
   return function(name)
@@ -253,6 +456,12 @@ function Kit.Tint(row, width, height)
       face, lit = Skin.Box(row, light, Skin.LIGHT, "BACKGROUND", Kit.View(row, 0, -1, width, height - 1)), true
     elseif light then
       Skin.Face(face, light)
+    end
+    if light then
+      local near = name == "RowUrgent" and row.urgency or 0
+      -- SetAlpha would darken it on this client
+      local alpha = name == "RowSelected" and 0.45 or 1
+      for _, texture in ipairs(face) do texture:SetVertexColor(1, 1 - 0.8 * near, 1 - 0.5 * near, alpha) end
     end
     if not face or lit == (light ~= nil) then return end
     lit = light ~= nil
@@ -287,7 +496,7 @@ function Kit.Fold(parent, x, y, width, height, icon, label, click)
 end
 
 -- How much of its light the picture of a card keeps: what is written on it stands out.
-local DIM = 0.72
+local DIM = 0.9
 
 -- A framed picture to touch. CardShade darkens the bottom, for figures. Shade(length)
 -- puts a soft shadow at the top left, behind words that end there. What is written or drawn on it belongs to the OVERLAY layer.
@@ -333,7 +542,7 @@ function Kit.Panel(parent, x, y, width, height, icon, title, banner)
   local middle, left = Kit.Axes(width)
   local head = banner or 36
   Skin.Box(panel, "Panel", Skin.PANEL)
-  if icon then panel.icon = Skin.Icon(panel, icon, middle - 12, -(head - 24) / 2, 24, nil, banner and "OVERLAY") end
+  if icon then panel.icon = Skin.Icon(panel, icon, middle - 16, -(head - 32) / 2, 32, nil, banner and "OVERLAY") end
   panel.title = Kit.Middle(panel, icon and left or width / 2, -head / 2, icon and "LEFT" or "CENTER", Kit.HEADING, "GameFontNormalLarge")
   if title then panel.title:SetText(title) end
   Kit.Line(panel, 12, 1 - head, width - 24)
@@ -355,19 +564,39 @@ function Kit.Banner(panel, head)
   end
 end
 
-function Kit.Bar(parent, x, y, width, height)
+-- What the page measures: another settlement or business is another turn, and its gauges are
+-- shown at once instead of sliding from the amounts of the one before.
+Kit.turn = 0
+local about
+function Kit.About(key)
+  if key == about then return end
+  about, Kit.turn = key, Kit.turn + 1
+end
+
+local GAUGE_FILL = { BarNormal = "GaugeGreen", BarLow = "GaugeRed", BarFull = "GaugeOrange", BarWork = "GaugeGrey" }
+-- Every gauge: a recessed track and its fill. tint: darker, under a white text.
+function Kit.Bar(parent, x, y, width, height, tint)
   local bar = Kit.View(parent, x, y, width, height)
-  Skin.Strip(bar, "BarTrack", height)
-  local edge = height / 9   -- the frame; any closer, the corners of the fill stick out of it
-  bar.fill = Skin.Icon(bar, "BarNormal", edge, -edge, width - 2 * edge, height - 2 * edge)
-  Skin.Rim(bar, height)
-  -- share: 0 to 1; piece: BarNormal, BarLow or BarFull, or nil to keep the picture it has.
-  function bar.Set(share, piece)
-    share = math.max(0, math.min(1, share))
-    Kit.Shown(bar.fill, share > 0)
-    if share > 0 then bar.fill:SetWidth((width - 2 * edge) * share) end
-    if piece then Skin.Apply(bar.fill, piece) end
+  Skin.Strip(bar, "GaugeTrack", height)
+  -- The fill, its lights and the text share the bar's layers so the text stays above them.
+  local fill = Skin.Fill(bar, "GaugeGreen", "BORDER", nil, "ARTWORK")
+  fill.Size(width, height)
+  bar.gauge, bar.fill = fill, fill.area
+  local function Tint()
+    for index = 1, tint and 3 or 0 do fill.face[index]:SetVertexColor(tint, tint, tint) end
   end
+  Tint()
+  -- share: 0 to 1; piece: BarNormal, BarLow, BarFull, BarWork or a fill of data/textures.lua, or
+  -- nil to keep the picture it has. share: nil to change the picture only.
+  function bar.Set(share, piece)
+    piece = GAUGE_FILL[piece or ""] or piece
+    if piece and piece ~= fill.face.name then
+      Skin.Face(fill.face, piece)
+      Tint()   -- another sheet may forget it
+    end
+    if share then fill.Set(share, Kit.turn) end
+  end
+  fill.Set(0)
   return bar
 end
 
@@ -378,9 +607,9 @@ function Kit.Level(bar, share)
 end
 
 -- What is touched to slide a bar, over all of parent: Follow runs at each frame while it is
--- held, Begin once before. It has no picture and moves with the mouse: on this client the
--- release is only told to a Button still under it.
-local function Grip(parent, width, height, Follow, Begin)
+-- held, Begin once before and End once after. It has no picture and moves with the mouse:
+-- on this client the release is only told to a Button still under it.
+local function Grip(parent, width, height, Follow, Begin, End)
   local grip = CreateFrame("Button", nil, parent)
   local held, loose = false, true   -- loose: not at its place
   local function Home()
@@ -394,6 +623,7 @@ local function Grip(parent, width, height, Follow, Begin)
     grip:SetScript("OnUpdate", nil)
     grip:StopMovingOrSizing()
     Home()
+    if End then End() end
   end
   -- A first start and stop give it a fresh anchor.
   local function Start()
@@ -424,14 +654,17 @@ local function Grip(parent, width, height, Follow, Begin)
 end
 
 -- A whole number chosen by touching or sliding along a bar, beside the buttons of
--- every quantity. Set(low, high, value) shows it; change(value) tells each new one.
+-- every quantity. Set(low, high, value) shows it; change(value) tells each new one, and
+-- done(value), when given, the one it is released on.
+-- On a phone it is thicker around the same middle.
 Kit.SLIDER = 20   -- its height
-local KNOB = 14
-function Kit.Slider(parent, x, y, width, change)
-  local slider = Kit.View(parent, x, y, width, Kit.SLIDER)
-  local bar = Kit.Bar(slider, 0, -4, width, 12)
-  local knob = Kit.View(bar, 0, 4, KNOB, Kit.SLIDER)
-  Skin.Strip(knob, "PrimaryNormal", Kit.SLIDER)
+function Kit.Slider(parent, x, y, width, change, done)
+  local slider, mobile = Kit.View(parent, x, y, width, Kit.SLIDER), Mobile()
+  local KNOB, tall, thick = mobile and 24 or 14, mobile and 30 or Kit.SLIDER, mobile and 16 or 12
+  local bar, over = Kit.Bar(slider, 0, -(Kit.SLIDER - thick) / 2, width, thick), (tall - thick) / 2
+  bar.gauge.still = true   -- under the finger
+  local knob = Kit.View(bar, 0, over, KNOB, tall)
+  Skin.Strip(knob, "PrimaryNormal", tall)
   local low, high, value, placed = 1, 1, 1, nil
 
   local function Place()
@@ -439,7 +672,7 @@ function Kit.Slider(parent, x, y, width, change)
     local at = math.floor(share * (width - KNOB) + 0.5)
     if at == placed then return end
     knob:ClearAllPoints()
-    knob:SetPoint("TOPLEFT", bar, "TOPLEFT", at, 4)
+    knob:SetPoint("TOPLEFT", bar, "TOPLEFT", at, over)
     bar.Set((at + KNOB / 2) / width, "BarNormal")
     -- SetPoint on a hidden frame does not always take on this client: done again later.
     placed = knob:IsVisible() and at or nil
@@ -454,8 +687,9 @@ function Kit.Slider(parent, x, y, width, change)
     Place()
     change(new)
   end
-  local grip = Grip(slider, width, Kit.SLIDER, Follow)
-  grip:SetHitRectInsets(-4, -4, -3, -3)   -- easier to touch
+  local grip = Grip(slider, width, Kit.SLIDER, Follow, nil, done and function() done(value) end)
+  local reach = mobile and -8 or -3
+  grip:SetHitRectInsets(-4, -4, reach, reach)   -- easier to touch
   slider.grip, slider.knob = grip, knob
 
   function slider.Set(least, most, now)
@@ -479,10 +713,12 @@ end
 -- A list longer than its place, which slides without steps under the wheel or its bar, on the
 -- right, and under the finger on a phone. Its lines go in list.body, from the top, width - 8 - Kit.SCROLL wide.
 --   Set(total, room): their height and the most that can be seen; tells the height shown
---   Button(button, y, height): a button of a line, y under the top of the body
+--   Button(button, y, height): a button of a line, y under the top of the body; when it moves,
+--     change the y of what this returns before Set
 --   Reveal(y, height): slides until this part is seen;  Top(): back to the first line
 --   Seen(from, to, again): when the page gives one, told which part is seen each time it
 --     changes, to make only those lines; again: by Set, they must be written again
+--   Shift(height): so much came in above what is seen, before Set tells the new height
 --   Slid(): a finger has just moved it, so that a line must not take this for a touch
 Kit.SCROLL = 12   -- the width of the bar
 local NOTCH, SPEED = 48, 14   -- one notch of the wheel; how fast the lines join their place
@@ -634,8 +870,18 @@ function Kit.Scroll(parent, x, y, width)
     Place()
     return shown
   end
-  function list.Button(button, from, high) buttons[#buttons + 1] = { button = button, y = from, height = high } end
+  function list.Button(button, from, high)
+    local more = button.more or 0
+    local one = { button = button, y = from - more, height = high + 2 * more }
+    buttons[#buttons + 1] = one
+    return one
+  end
   function list.Reveal(from, high) Glide(math.max(from + high - height, math.min(from, target))) end
+  function list.Shift(high)
+    if at <= 0 then return end
+    at, target = at + high, target + high
+    from = from and from + high
+  end
   function list.Top()
     at, target = 0, 0
     Rest()
@@ -662,7 +908,9 @@ function Kit.Fact(parent, icon, label, y, height, right)
   local picture = Skin.Icon(parent, icon, middle - 12, y - (height - 24) / 2, 24)
   local name = Kit.Middle(parent, left, y - height / 2, "LEFT")
   name:SetText(label)
-  return Kit.Middle(parent, right, y - height / 2, "RIGHT"), picture, name
+  local value = Kit.Middle(parent, right, y - height / 2, "RIGHT")
+  value.room = right - left - 6 - (name:GetStringWidth() or 0)   -- for Kit.Fit
+  return value, picture, name
 end
 
 -- A part of a panel to touch, with no picture of its own.
@@ -737,9 +985,7 @@ end
 
 -- The gauge under a figure of a settlement: the same everywhere, with room for a text.
 function Kit.Gauge(parent, x, y, width)
-  local bar = Kit.Bar(parent, x, y, width, 16)
-  bar.fill:SetVertexColor(0.8, 0.8, 0.8)   -- darker, to read the white text on it
-  return bar
+  return Kit.Bar(parent, x, y, width, 16, 0.8)   -- keep white text readable
 end
 
 local activeHelp, openedAt
@@ -798,6 +1044,7 @@ end
 function Kit.PopulationBar(parent, x, y, width, Id)
   local bar = Kit.Gauge(parent, x, y, width)
   bar.Id = Id
+  bar.gauge.loops = true   -- once per inhabitant
   bar.over = Plain(bar, 0, 0, width, 16)
   bar.text = Kit.Middle(bar.over, width / 2, -8, "CENTER", nil, "GameFontHighlightSmall")
   Explain(bar.over, function() return Id() and UH.Market.State(Id()) end, "NEXT_PERSON", function(settlement)
@@ -862,8 +1109,9 @@ end
 -- A value on a button and, once touched, the list it is chosen from. The list lies
 -- over view, the whole page: a touch beside it closes it. List() returns the ids,
 -- Describe(id) a name and a detail, choose(id) takes the one touched.
-local LINE, LINES, EDGE = 32, 8, 8
 function Kit.Dropdown(view, parent, x, y, width, List, Describe, choose)
+  local LINE, LINES, EDGE = 32, 8, 8
+  if Mobile() then LINE, LINES = 40, 7 end
   local drop, page, value = { rows = {} }, 1, nil
   local cover = Plain(view, 0, 0, Kit.WIDTH, Kit.HEIGHT)
   cover:SetFrameStrata("DIALOG")
@@ -877,7 +1125,7 @@ function Kit.Dropdown(view, parent, x, y, width, List, Describe, choose)
     drop.Refresh(value)
   end, SIDE)
   -- The arrow keeps its place on the right, and the name stays in the middle.
-  drop.button.label = Kit.Letters(drop.button, 32, -7, width - 64, 12, "CENTER")
+  drop.button.label = Kit.Letters(drop.button, 32, (12 - drop.button:GetHeight()) / 2, width - 64, 12, "CENTER")
   local arrow = drop.button:CreateTexture(nil, "ARTWORK")
   drop.arrow = arrow
   arrow:SetPoint("RIGHT", drop.button, "RIGHT", -8, 0)
@@ -939,6 +1187,21 @@ function Kit.Dropdown(view, parent, x, y, width, List, Describe, choose)
   return drop
 end
 
+-- A time, in its two largest units: "1d 10h", "3h 05min" or "12 min".
+function Kit.Span(seconds)
+  local minutes = math.ceil(seconds / 60)
+  local hours = math.floor(minutes / 60)
+  if hours >= 24 then return string.format(L("DAYS_HOURS"), math.floor(hours / 24), hours % 24) end
+  if hours > 0 then return string.format(L("HOURS_MINUTES"), hours, minutes % 60) end
+  return string.format(L("MINUTES"), minutes)
+end
+
+-- "Party: 18h 20min" with its picture, or nil without a party. settlement: as Market.State gives it.
+function Kit.Party(settlement)
+  local left = UH.Party.Left(settlement)
+  return left and Skin.TextIcon(Kit.ICONS.tavern) .. " " .. string.format(L("PARTY_LEFT"), Kit.Span(left)) or nil
+end
+
 -- The place of a settlement or of a zone, in the player's language.
 function Kit.Place(id)
   local core = UH.Core()
@@ -962,43 +1225,111 @@ function Kit.Reason(reason)
   return text ~= key and text or UH.L("WHY_invalid")
 end
 
+-- Crowns that stand out, one in a panel at most: in gold letters beside a large crown, on a golden
+-- light. 120 high with two lines that explain them, or with short 56 high and a few words on
+-- the right of their name.
+local LOSS = { 1, 0.45, 0.4 }
+-- high: another height than 120, what it says stays in the middle.
+function Kit.Total(parent, x, y, width, short, high)
+  local down = short and 0 or ((high or 120) - 120) / 2
+  local size, tall
+  high, size, tall = short and 56 or high or 120, short and 40 or 56, short and 22 or 28
+  local total = Kit.View(parent, x, y, width, high)
+  local edge = short and 12 or 16
+  local left, right = edge + size + edge, width - edge - Kit.OVER
+  Kit.Tint(total, width, high)("RowWarm")
+  Skin.Icon(total, "Crowns", edge, -(high - size) / 2, size)
+  local label = Kit.Middle(total, left, short and -14 or -20 - down, "LEFT", Kit.IVORY)
+  total.title = Kit.Letters(total, left, short and -26 or -34 - down, right - left, tall, "LEFT")
+  local lines = {}
+  for index = 1, short and 1 or 2 do
+    local line = short and -14 or -82 - down - (index - 1) * 18
+    lines[index] = { name = Kit.Middle(total, left, line, "LEFT", Kit.IVORY), value = Kit.Middle(total, right, line, "RIGHT", short and Kit.IVORY) }
+  end
+  -- value: a number, without the icon the crown stands for; nil when it is not known. loss: in
+  -- red, text says that it is one.
+  function total.Set(text, value, loss)
+    label:SetText(text)
+    total.title:SetText(value and value .. " CR" or "-")
+    local color = loss and LOSS or Kit.WHITE
+    for _, letter in ipairs(total.title.letters) do letter:SetVertexColor(color[1], color[2], color[3]) end
+  end
+  function total.Explain(index, text, value, color)
+    lines[index].name:SetText(text)
+    lines[index].value:SetText(value)
+    if color or not short then Kit.Color(lines[index].value, color or Kit.WHITE) end
+  end
+  return total
+end
+
 -- A quantity and its result before confirming, for every sale, deposit or
 -- withdrawal, over the whole width of parent. chooser.Start(job) shows it, job being:
 --   Quote(quantity) -> quote with its quantity, or nil and why
 --   action: the key of what the button does, written with the quantity
 --   Title(quantity as a text, quote or nil), Result(quote) -> texts; Result may be nil
+--   sale: the quote pays the character, net after its tax: it stands out, instead of Result
 --   Confirm(quote) -> quote, or nil and why
 --   Done(quote) -> text
+-- On a phone it is a sheet over the whole window, darkened: its buttons are large, and a touch
+-- beside it gives up, as for a list to choose from.
+local SHEET, SHEET_HIGH = 600, 282
+local function Sheet(parent)
+  local cover = Plain(parent, 0, 0, 1, 1)
+  cover:ClearAllPoints()
+  cover:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+  cover:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+  cover:SetFrameStrata("DIALOG")
+  local shade = cover:CreateTexture(nil, "BACKGROUND")
+  shade:SetAllPoints(cover)
+  shade:SetTexture("Interface\\Buttons\\WHITE8X8")
+  shade:SetVertexColor(0, 0, 0, 0.65)
+  local box = CreateFrame("Frame", nil, cover)
+  box:SetPoint("CENTER", cover, "CENTER", 0, 0)
+  box:SetWidth(SHEET)
+  box:SetHeight(SHEET_HIGH)
+  box:EnableMouse(true)
+  Skin.Box(box, "Panel", Skin.PANEL)
+  cover.box = box
+  return cover
+end
 function Kit.Chooser(parent, y)
-  local width = parent:GetWidth()
-  local panel = Kit.View(parent, 0, y, width, 146)
+  local mobile = Mobile()
+  local width = mobile and SHEET or parent:GetWidth()
+  local panel = mobile and Sheet(parent) or Kit.View(parent, 0, y, width, 146)
+  local box = mobile and panel.box or panel   -- what all of it is drawn on
   local chooser = { panel = panel }
   local job, quantity, quote
-  panel.title = Kit.Middle(panel, width / 2, -10, "CENTER", GOLD)
-  panel.result = Kit.Middle(panel, width / 2, -97, "CENTER")
+  local large = mobile and "GameFontNormalLarge" or nil
+  panel.title = Kit.Middle(box, width / 2, mobile and -24 or -10, "CENTER", GOLD, large)
 
   local function Ask(value)
     quantity = value
     Window.note = nil
     Window.Refresh()
   end
+  function chooser.Stop() job, quantity, quote = nil, nil, nil end
+  local function Leave()
+    chooser.Stop()
+    Window.Refresh()
+  end
+  if mobile then panel:SetScript("OnClick", Leave) end
   -- Five buttons in the middle, Max between the minus and the plus.
-  local wide, gap = 84, 8
+  local wide, gap, top, high = 84, 8, -24, 30
+  if mobile then wide, top, high = (SHEET - 24 - 4 * 8) / 5, -44, 46 end
   local left = (width - 5 * wide - 4 * gap) / 2
   for index, step in ipairs(STEPS) do
-    Kit.Button(panel, left + (index - (index > 2 and 0 or 1)) * (wide + gap), -24, wide, (step > 0 and "+" or "") .. step, function()
+    Kit.Button(box, left + (index - (index > 2 and 0 or 1)) * (wide + gap), top, wide, (step > 0 and "+" or "") .. step, function()
       if quote then Ask(math.max(1, quote.quantity + step)) end
-    end)
+    end, false, high, large)
   end
-  Kit.Button(panel, left + 2 * (wide + gap), -24, wide, L("MAX"), function() Ask(UH.Settings.ledger.maxUnits) end)
+  Kit.Button(box, left + 2 * (wide + gap), top, wide, L("MAX"), function() Ask(UH.Settings.ledger.maxUnits) end, false, high, large)
   -- While it slides, only the chooser is written again.
-  panel.slider = Kit.Slider(panel, left, -62, 5 * wide + 4 * gap, function(value)
+  panel.slider = Kit.Slider(box, left, mobile and -110 or -62, 5 * wide + 4 * gap, function(value)
     quantity = value
     Window.note = nil
     chooser.Refresh(true)
   end)
-  Kit.Button(panel, width / 2 - 204, -112, 200, L("CANCEL"), function() chooser.Stop() Window.Refresh() end, false, 34)
-  panel.confirm = Kit.Button(panel, width / 2 + 4, -112, 200, "", function()
+  local function Confirm()
     if not quote then return end
     local current = job
     local done, reason = current.Confirm(quote)
@@ -1009,13 +1340,35 @@ function Kit.Chooser(parent, y)
       Window.note = Kit.Reason(reason)
     end
     Window.Refresh()
-  end, true, 34)
+  end
+  -- The end of a choice: a sentence and two buttons 8 apart. Each one is made at its place.
+  local function End(sentence, first, top, wide, high)
+    local view = Kit.View(box, 0, 0, width, box:GetHeight())
+    view.result = Kit.Middle(view, width / 2, sentence, "CENTER")
+    Kit.Button(view, first, top, wide, L("CANCEL"), Leave, false, high, large)
+    view.confirm = Kit.Button(view, first + wide + 8, top, wide, "", Confirm, true, high, large)
+    return view
+  end
+  local plain, sale
+  if mobile then
+    -- Down the sheet: 44, the buttons of 46, 20, the slider of 20, 20, what it brings in 56 or a
+    -- sentence, 16, the two buttons of 48, 12: 282.
+    local half = (SHEET - 24 - 8) / 2
+    plain, sale = End(-178, 12, -222, half, 48), End(-120, 12, -222, half, 48)
+    sale.total = Kit.Total(sale, 12, -150, SHEET - 24, true)
+  else
+    plain = End(-97, width / 2 - 204, -112, 200, 34)
+    -- A sale: 82, 8, what it brings, 56 high, 16, then the buttons in what is left, in its middle:
+    -- 90 + (56 - 34) / 2 = 101. A refusal takes the place of the slider.
+    local band = width > 500 and 264 or 250   -- leaves 87 for a button beside the list of the businesses
+    sale = End(-72, 12 + band + 16, -101, (width - 24 - band - 16 - 8) / 2, 34)
+    sale.total = Kit.Total(sale, 12, -90, band, true)
+  end
 
   function chooser.Start(new)
     job = new
     Ask(UH.Settings.ledger.maxUnits)
   end
-  function chooser.Stop() job, quantity, quote = nil, nil, nil end
   function chooser.Refresh(allowed)
     Kit.Shown(panel, job ~= nil and allowed)
     quote = nil
@@ -1024,10 +1377,18 @@ function Kit.Chooser(parent, y)
     quote, reason = job.Quote(quantity)
     local amount = quote and Kit.Whole(quote.quantity) or "0"
     panel.title:SetText(job.Title(amount, quote))
-    Kit.Label(panel.confirm, L(job.action) .. " " .. amount)
-    panel.result:SetText(quote and job.Result(quote) or not quote and Kit.Reason(reason) or "")
-    Kit.Color(panel.result, not quote and RED or job.action == "SELL" and GREEN or WHITE)   -- green: Crowns to receive
-    Kit.Enabled(panel.confirm, quote ~= nil)
+    local view = job.sale and sale or plain
+    Kit.Shown(plain, view == plain)
+    Kit.Shown(sale, view == sale)
+    panel.confirm = view.confirm
+    Kit.Label(view.confirm, L(job.action) .. " " .. amount)
+    Kit.Enabled(view.confirm, quote ~= nil)
+    view.result:SetText(not quote and Kit.Reason(reason) or job.Result and job.Result(quote) or "")
+    Kit.Color(view.result, quote and WHITE or RED)
+    if job.sale then
+      sale.total.Set(L("HEAD_GET"), quote and Kit.Whole(quote.net))
+      sale.total.Explain(1, "", quote and string.format(L("DEPOSIT_TAX"), Kit.Whole(quote.tax)) or "")
+    end
     local most = job.Quote(UH.Settings.ledger.maxUnits)
     Kit.Shown(panel.slider, most)
     if most then panel.slider.Set(1, most.quantity, quote and quote.quantity or quantity) end
@@ -1048,67 +1409,130 @@ function Window.Page(page)
   Window.pages[page.key] = page
 end
 
-local function Mobile()
-  local core = UH.Core()
-  return core ~= nil and core.Mobile() and true or false
+-- The size of the window on PC, in percent. A phone always fills its screen.
+Window.SIZES = { least = 70, most = 150, step = 5 }
+local DEFAULT_SIZE = 130
+-- All but what is above the top buttons, at both ends: what must stay on the screen.
+local CORE = HEIGHT - 56
+
+local function Stepped(size)
+  local sizes = Window.SIZES
+  return math.max(sizes.least, math.min(sizes.most, math.floor(size / sizes.step + 0.5) * sizes.step))
 end
 
--- A phone: the window fills the screen. The scale is on a parent that draws
--- nothing: on this client the textures and the texts of a scaled frame come out
--- at different sizes.
+function Window.Sizable() return not Mobile() end
+
+function Window.Size()
+  local preferences = UH.Preferences()
+  local chosen = preferences and preferences.windowSize
+  if type(chosen) ~= "number" or chosen ~= chosen then return DEFAULT_SIZE end
+  return Stepped(chosen)
+end
+
+-- The size chosen, as far as the screen holds it: all of the window up to the default
+-- size; above it the roof and the foot may leave the screen, never the buttons and the
+-- pages. The scale is on a parent that draws nothing: on this client the textures and
+-- the texts of a scaled frame come out at different sizes.
 local function Fit()
   if not host then return end
   local wide, high = UIParent:GetWidth(), UIParent:GetHeight()
   if not wide or not high or wide <= 0 or high <= 0 then return end
-  local scale = math.min(wide / WIDTH, high / (HEIGHT + GABLE_OVERHANG)) * 0.98
+  local scale
+  if Mobile() then scale = Window.Phone.Scale(frame)
+  else
+    local size = Window.Size()
+    scale = math.min(wide / WIDTH, high / (size > DEFAULT_SIZE and CORE or HEIGHT + GABLE_OVERHANG)) * 0.98
+    scale = math.min(scale, size / 100)
+  end
   if host.fit == scale then return end
   host.fit = scale
   host:SetScale(scale)
 end
 
 -- Where the player left the window. Its bottom left corner: read from the edges, the
--- anchor the client writes after a move does not matter.
+-- anchor the client writes after a move does not matter. Saved in the units of the
+-- screen, so that another size keeps the place; the frame's edges are in its own.
 local function Keep()
   local character, x, y = UH.Character(), frame:GetLeft(), frame:GetBottom()
-  if character and type(x) == "number" and type(y) == "number" then character.window = { x = x, y = y } end
+  local scale = host.fit or 1
+  if character and type(x) == "number" and type(y) == "number" then
+    character.window = { x = x * scale, y = y * scale }
+  end
 end
 
--- Back to that place, inside the screen even when it is smaller than before.
+-- Inside 0 to room; a window larger than the screen stands in its middle.
+local function Inside(value, room)
+  if room < 0 then return room / 2 end
+  return math.max(0, math.min(value, room))
+end
+
+-- Back to that place, inside the screen even when it is smaller than before; else in
+-- the middle. A phone keeps the place it was built with.
 local function Place()
-  local character = not host and UH.Character()
-  local saved = character and character.window
-  if type(saved) ~= "table" or type(saved.x) ~= "number" or type(saved.y) ~= "number" then return end
+  if frame.mobile then return end
   local right, top = UIParent:GetRight(), UIParent:GetTop()
   if not right or not top then return end
+  local character = UH.Character()
+  local saved = character and character.window
+  local scale = host.fit or 1
   frame:ClearAllPoints()
+  if type(saved) ~= "table" or type(saved.x) ~= "number" or type(saved.y) ~= "number" then
+    -- Lower by half of the gable when the screen holds it too.
+    local whole = (HEIGHT + GABLE_OVERHANG) * scale <= top
+    frame:SetPoint("CENTER", host, "CENTER", 0, whole and -GABLE_OVERHANG / 2 or 0)
+    return
+  end
   frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
-    math.max(0, math.min(saved.x, right - WIDTH)), math.max(0, math.min(saved.y, top - HEIGHT)))
+    Inside(saved.x / scale, right / scale - WIDTH), Inside(saved.y / scale, top / scale - HEIGHT))
 end
 
--- The title moves the window. On this client only a Button inside the moved frame is
--- told of a drag, and a first start and stop give the frame a fresh anchor.
-local function BuildHandle(left, width)
-  local handle, moving = Plain(frame, left, 0, width, 62), false
-  handle:SetFrameLevel((frame:GetFrameLevel() or 0) + 1)
-  handle:RegisterForDrag("LeftButton")
-  local function Stop()
-    if not moving then return end
-    moving = false
-    frame:StopMovingOrSizing()
-    Keep()
-  end
-  handle:SetScript("OnDragStart", function()
+function Window.SetSize(size)
+  local preferences = UH.Preferences()
+  if not preferences then return end
+  size = Stepped(size)
+  preferences.windowSize = size ~= DEFAULT_SIZE and size or nil
+  Fit()
+  if frame and frame:IsShown() then Place() end
+end
+
+-- The whole board and the gable above it move the window: the buttons and the pages are
+-- on levels above these handles, which have no picture. On this client only a Button
+-- inside the moved frame is told of a drag, and a first start and stop give the frame a
+-- fresh anchor. The move starts at the press: a drag is only told after 15 pixels.
+local function BuildHandles(signWidth)
+  local moving, fromX, fromY = false, nil, nil
+  local function Start(_, button)
+    if moving or button == "RightButton" then return end
+    moving = true
+    fromX, fromY = frame:GetLeft(), frame:GetBottom()
     frame:SetMovable(true)
     frame:StartMoving()
     frame:StopMovingOrSizing()
     frame:StartMoving()
-    moving = true
-  end)
-  handle:SetScript("OnDragStop", Stop)
-  -- OnDragStop can be missed.
-  handle:SetScript("OnMouseUp", Stop)
-  handle:SetScript("OnHide", Stop)
-  frame.handle = handle
+  end
+  local function Stop()
+    if not moving then return end
+    moving = false
+    frame:StopMovingOrSizing()
+    local x, y = frame:GetLeft(), frame:GetBottom()
+    -- A click is not a move.
+    if fromX and x and math.abs(x - fromX) < 0.5 and math.abs(y - fromY) < 0.5 then return end
+    Keep()
+  end
+  local function Handle(x, y, width, height)
+    local handle = Plain(frame, x, y, width, height)
+    handle:SetFrameLevel(frame:GetFrameLevel() + 1)
+    handle:RegisterForDrag("LeftButton")
+    handle:SetScript("OnMouseDown", Start)
+    handle:SetScript("OnDragStart", Start)
+    -- Any of them can be missed.
+    handle:SetScript("OnMouseUp", Stop)
+    handle:SetScript("OnDragStop", Stop)
+    handle:SetScript("OnHide", Stop)
+    return handle
+  end
+  frame.handle = Handle(0, 0, BOARD, HEIGHT)
+  frame.roof = Handle((BOARD - signWidth) / 2, GABLE_OVERHANG, signWidth, GABLE_OVERHANG)
 end
 
 -- Two signs in turn: the same wear does not come back on each tab.
@@ -1130,35 +1554,79 @@ local function BuildTab(index, page)
   end
   Touch(tab, Paint, { Normal = "Normal", Hover = "Hover", Disabled = "Disabled" }, function() Window.Open(page.key) end)
   -- Each on its plank, a little closer to the other than the middle: they read as one.
-  Skin.Icon(tab, page.icon, TAB_CENTER - 18, -8, 36)
+  Skin.Icon(tab, page.icon, TAB_CENTER - 16, -7, 32)
   tab.color, tab.offColor = Kit.IVORY, Kit.HEADING   -- off: the page is open
-  tab.label = Kit.Middle(tab, TAB_CENTER, -58, "CENTER")
+  tab.label = Kit.Middle(tab, TAB_CENTER, -51, "CENTER")
   Kit.Label(tab, L(page.label))
   if page.Alert then
-    tab.alert = Skin.Icon(tab, "Alert", TAB_CENTER + 37, -9, 18, 18, "OVERLAY")
+    -- A badge on the top right corner of the icon: apart from it, it reads as part of the sign.
+    tab.alert = Skin.Icon(tab, "Alert", TAB_CENTER + 8, -3, 18, 18, "OVERLAY")
     tab.alert:Hide()
   end
   page.tab = tab
 end
 
+-- What the character holds, in one line: the Crowns, then what has a limit, over its gauge.
+-- crowns: the width of the first; large and small: the sizes of their pictures; edge: around them.
+function Window.Held(bar, width, high, crowns, large, small, edge)
+  local held, x, wide = {}, 0, (width - crowns) / (#HELD - 1)
+  local mobile = Mobile()
+  local tall = mobile and 30 or 18   -- of the line between two of them
+  -- "4 000 / 4 000" is 94 wide on a phone. Where it does not hold beside the picture, it goes over the
+  -- picture and the gauge, whose middles are on one line: 6, 14, 1, 24, 5 = 50.
+  local above = mobile and wide < 2 * edge + small + 4 + 94
+  for index, name in ipairs(HELD) do
+    local first = name == "Crowns"
+    local slot, size = first and crowns or wide, first and large or small
+    if index > 1 then Skin.Icon(bar, "ResourceDivider", x - 1, -(high - tall) / 2, 2, tall) end
+    local part = Plain(bar, x, 0, slot, high)
+    part:EnableMouse(name == "Supplies")
+    if name == "Supplies" then Explain(part, UH.Character, name, DescribeSupplies) end
+    local below = above and not first
+    Skin.Icon(part, name, edge, below and 4 - high / 2 or -(high - size) / 2, size)
+    if below then
+      held[name] = { text = Kit.Middle(part, slot / 2, 12 - high / 2, "CENTER", Kit.IVORY),
+        bar = Kit.Bar(part, edge + size + 4, -high / 2 - 2, slot - size - 4 - 2 * edge, 12) }
+    elseif first then
+      held[name] = { text = Kit.Middle(part, 2 * edge + size, -high / 2, "LEFT", Kit.IVORY, "GameFontNormalLarge") }
+    else   -- a limit: the amount above its gauge
+      local left = edge + size + 4
+      local long = slot - left - edge
+      held[name] = { text = Kit.Middle(part, left + long / 2, 8 - high / 2, "CENTER", Kit.IVORY),
+        bar = Kit.Bar(part, left, -high / 2 - 4, long, 12) }
+    end
+    held[name].text.room = first and slot - 3 * edge - size or slot - 8   -- for Kit.Fit
+    x = x + slot
+  end
+  return held
+end
+
+local BuildHouse
 local function Build()
   local mobile = Mobile()
-  if mobile then
-    host = CreateFrame("Frame", NAME .. "Host", UIParent)
-    host:SetWidth(1)
-    host:SetHeight(1)
-    host:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
-    Fit()
-  end
-  frame = CreateFrame("Frame", NAME, host or UIParent)
-  frame:SetWidth(WIDTH)
-  frame:SetHeight(HEIGHT)
-  frame:SetPoint("CENTER", host or UIParent, "CENTER", 0, mobile and -GABLE_OVERHANG / 2 or 0)
+  host = CreateFrame("Frame", NAME .. "Host", UIParent)
+  host:SetWidth(1)
+  host:SetHeight(1)
+  host:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+  Fit()
+  frame = CreateFrame("Frame", NAME, host)
   frame:SetFrameStrata("HIGH")
   frame:EnableMouse(true)
   frame.mobile = mobile
+  if mobile then Window.Phone.Build(frame, host.fit or 1) else BuildHouse() end
+  -- Escape closes the frames named here.
+  if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, NAME) end
+end
+
+-- The window on PC. That of a phone is in ui/window_mobile.lua.
+function BuildHouse()
+  frame:SetWidth(WIDTH)
+  frame:SetHeight(HEIGHT)
+  -- Lower by half of the gable, which stands above the frame.
+  frame:SetPoint("CENTER", host, "CENTER", 0, -GABLE_OVERHANG / 2)
+  frame.pageX, frame.pageY = MARGIN, -TOP
   local board = Kit.View(frame, 0, 0, BOARD, HEIGHT)
-  Skin.Front(board, BOARD, HEIGHT, mobile)
+  Skin.Front(board, BOARD, HEIGHT)
   -- The gable of the house with the logo in its ring, and the sign that hangs from its beam.
   local signWidth = 207
   local head = Kit.View(frame, (BOARD - signWidth) / 2, 0, signWidth, 63)
@@ -1172,14 +1640,20 @@ local function Build()
   Centered("Emblem", GABLE_OVERHANG - 41, 34)   -- the ring is centered 41 below the ridge
   Centered("Sign", -32, 62, "BORDER")
   Centered("Wordmark", -39, 28)   -- the middle of the dark inset
-  local size = mobile and 40 or 28
-  local close = Plain(frame, BOARD - MARGIN - size, -28 - (28 - size) / 2, size, size)
+  -- The version beside the sign, level with the name.
+  frame.headVersion = Kit.Middle(board, (BOARD + signWidth) / 2 + 8, -39, "LEFT", GREY, "GameFontHighlightSmall")
+  frame.headVersion:SetText("v" .. UH.version)
+  -- The refugees with the character, on the other side.
+  frame.refugees = Kit.Middle(board, (BOARD - signWidth) / 2 - 8, -39, "RIGHT", Kit.IVORY)
+  local size = 28
+  local close = Plain(frame, BOARD - MARGIN - size, -28, size, size)
   local cross = Skin.Icon(close, CLOSE.Normal, 0, 0, size)
   Touch(close, function(name) Skin.Apply(cross, name) end, CLOSE, function() frame:Hide() end)
+  close:SetFrameLevel(frame:GetFrameLevel() + 2)   -- over the handle of the board
   frame.close = close
-  -- The settings, the guide and the state of the network, from the cross to the left. The
-  -- picture is brighter under the mouse.
-  local small, left = mobile and 32 or 28, BOARD - MARGIN - size
+  -- The settings, the guide, the state of the network, the players online and the journal, from
+  -- the cross to the left. The picture is brighter under the mouse.
+  local small, left = 28, BOARD - MARGIN - size
   local function Corner(icon, click)
     left = left - small - 8
     local button = Plain(frame, left, -42 + small / 2, small, small)
@@ -1188,43 +1662,32 @@ local function Build()
     local function Light(light) picture:SetVertexColor(light, light, light) end
     Light(0.85)
     Touch(button, Light, { Normal = 0.85, Hover = 1, Pressed = 0.65 }, click)
+    button:SetFrameLevel(frame:GetFrameLevel() + 2)
     return button
   end
   frame.gear = Corner("Settings", function() UH.OpenSettings() end)
   frame.manual = Corner("Help", function() if Window.Shown("manual") then Window.Open() else Window.Open("manual") end end)
   left = left - small - 8
   frame.network = Window.Drawer.Cloud(frame, left, -42 + small / 2, small)
+  frame.network:SetFrameLevel(frame:GetFrameLevel() + 2)
+  frame.online = Corner("Online", function() if Window.Shown("online") then Window.Open() else Window.Open("online") end end)
+  frame.journal = Corner("Journal", function() if Window.Shown("journal") then Window.Open() else Window.Open("journal") end end)
   Window.Drawer.Handle(frame)
-  -- A phone: the window already fills the screen. The handle ends before the buttons.
-  if not mobile then BuildHandle(MARGIN, left - 4 - MARGIN) end
+  BuildHandles(signWidth)
 
   local bar = Kit.View(frame, MARGIN, -63, INNER, 56)
   Skin.Box(bar, "Panel", Skin.PANEL)
-  -- The Crowns: 12, a picture of 24, 8, 1 234 567 CR in 106 and 6. The others share the rest,
+  -- The Crowns: 8, a picture of 44, 8, 1 234 567 CR in 106 and 6. The others share the rest,
   -- less 4: the last one ends 12 from the edge.
-  local CROWNS = 156
-  local wide, x = (INNER - CROWNS - 4) / (#HELD - 1), 0
-  frame.held = {}
-  for index, name in ipairs(HELD) do
-    local slot = name == "Crowns" and CROWNS or wide
-    if index > 1 then Skin.Icon(bar, "ResourceDivider", x - 1, -19, 2, 18) end
-    local part = Plain(bar, x, 0, slot, 56)
-    part:EnableMouse(name == "Supplies")
-    if name == "Supplies" then Explain(part, UH.Character, name, DescribeSupplies) end
-    Skin.Icon(part, name, name == "Crowns" and 12 or 8, -16, 24)
-    if name == "Crowns" then
-      frame.held[name] = { text = Kit.Middle(part, 44, -28, "LEFT", Kit.IVORY, "GameFontNormalLarge") }
-    else   -- a limit: the amount above its gauge
-      frame.held[name] = { text = Kit.Middle(part, 36 + (slot - 44) / 2, -20, "CENTER", Kit.IVORY), bar = Kit.Bar(part, 36, -32, slot - 44, 12) }
-    end
-    x = x + slot
-  end
+  frame.held = Window.Held(bar, INNER - 4, 56, 172, 44, 24, 8)
   Kit.Line(frame, 16, -121, BOARD - 32)
 
   -- What was just done. On the board, whose background covers the texts of the frame.
-  frame.message = Kit.Text(board, MARGIN, -HEIGHT + 36, INNER, "CENTER", GOLD)
-  -- 8 more: beside the brace of the post.
-  frame.version = Kit.Text(board, MARGIN + 8, -HEIGHT + 36, 60, "LEFT", GREY, "GameFontHighlightSmall")
+  -- Both on the middle line between the foot of the pages and the stone.
+  local footer = -(TOP + Kit.HEIGHT + HEIGHT - Skin.WALL) / 2
+  frame.message = Kit.Middle(board, BOARD / 2, footer, "CENTER", GOLD)
+  -- 4 past the edge of the panels: clear of the brace of the post.
+  frame.version = Kit.Middle(board, MARGIN + 4, footer, "LEFT", GREY, "GameFontHighlightSmall")
   frame.version:SetText("v" .. UH.version)
   local tabs = 0
   for _, page in ipairs(Window.pages) do
@@ -1233,8 +1696,6 @@ local function Build()
       BuildTab(tabs, page)
     end
   end
-  -- Escape closes the frames named here.
-  if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, NAME) end
 end
 
 -- In the window and in the chat.
@@ -1279,6 +1740,7 @@ function Window.Refresh()
       if page.Alert then Kit.Shown(page.tab.alert, page.Alert()) end
     end
   end
+  if frame.mobile then Window.Phone.Stack() end
   Window.pages[shown].Refresh()
   for name, held in pairs(frame.held) do
     local amount, limit = UH.Purse.Get(name)
@@ -1290,13 +1752,16 @@ function Window.Refresh()
       Kit.Level(held.bar, amount and limit and amount / limit or 0)
     end
     held.text:SetText(text)
+    Kit.Fit(held.text)
   end
+  frame.refugees:SetText(Window.Refugees() or "")
   Window.Drawer.Refresh()
   frame.message:SetText(Window.note or not UH.Connected() and UH.L("GATHER_channel") or UH.Version.Notice() or "")
   -- A long message takes the whole line.
   local taken = (frame.message:GetStringWidth() or 0) + 2 * (frame.version:GetStringWidth() or 0) + 20
-  Kit.Shown(frame.version, taken <= INNER)
+  Kit.Shown(frame.version, frame.mobile or taken <= INNER)
   Kit.Color(frame.version, UH.Version.newest and RED or GREY)
+  Kit.Color(frame.headVersion, UH.Version.newest and RED or GREY)
 end
 
 -- key: nil for the first page, that of the first steps while none is done. target: what
@@ -1311,6 +1776,7 @@ function Window.Open(key, target)
   frame:Show()
   if opening then
     UH.Connect()
+    if frame.mobile then Window.Phone.HoldScreen() end
     Place()   -- once shown: a hidden frame does not always take its place
     Window.Drawer.Lift()
     for _, one in ipairs(Window.pages) do if one.Reset then one.Reset() end end
@@ -1318,10 +1784,12 @@ function Window.Open(key, target)
   local page = Window.pages[shown]
   -- Each page is made the first time it is opened.
   if not page.view then
-    page.view = Kit.View(frame, MARGIN, -TOP, INNER, Kit.HEIGHT)
+    page.view = Kit.View(frame, frame.pageX, frame.pageY, Kit.WIDTH, Kit.HEIGHT)
+    page.view:SetFrameLevel(frame:GetFrameLevel() + 2)   -- its buttons over the handle
     page.Build(page.view)
   end
   page.Open(target)
+  Kit.turn = Kit.turn + 1
   Window.Refresh()
 end
 

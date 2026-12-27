@@ -1,21 +1,21 @@
 local UH = UnrealHomefront
-local Sale, Settlement, Money, Skin, Window = UH.Sale, UH.Settlement, UH.Money, UH.Skin, UH.Window
+local Sale, Settlement, Money, Tavern, Skin, Window = UH.Sale, UH.Settlement, UH.Money, UH.Tavern, UH.Skin, UH.Window
 local Kit = Window.Kit
 local L = UH.L
-local Middle, Whole = Kit.Middle, Kit.Whole
+local Middle, Whole, Short = Kit.Middle, Kit.Whole, Kit.Short
 local SMALL = "GameFontHighlightSmall"
 
 -- Every settlement of the faction, as cards or with its prices, then one of them with
 -- its state and, on the spot, the sale.
 local ROWS = 8
-local COLUMN = 93   -- of the list of prices
+local COLUMN   -- of the list of prices
 -- The settlement itself on the left, what it buys on the right, and the width inside its margins.
 local SIDE, GAP = 236, 8
-local RIGHT, BOX = SIDE + GAP, Kit.WIDTH - SIDE - GAP
-local INNER = BOX - 24
+local RIGHT, BOX, INNER = SIDE + GAP, nil, nil
 local HEAD = 36   -- the head of a panel
--- Down the right: 36 + 24 + 7 x 32 = 284, 8, then the sale, 146 high, ends 12 above the edge.
-local ROW, SALE = 32, 292
+-- Down the right: 36 + 24 + 7 x 32 = 284, 8, then the sale, 146 high, ends 12 above the edge. In its
+-- place, two lines of words from HINT.
+local ROW, SALE, HINT = 32, 292, 312
 local SHOWN = { "Food", "Wood", "Iron", "Gold", "Supplies", "Tools", "Materials" }
 local function Crowns(text) return string.format(L("CROWNS_HELD"), text) end
 local NATURE = { "Wood", "Food", "Iron", "Gold" }
@@ -28,13 +28,36 @@ local FEWER = 6
 local list, town, chooser
 local mode, page = "cards", 1
 local selected   -- the settlement shown, or nil for the list
-local part = "stock"   -- of the settlement shown: its stocks and prices, "production" or "private"
+local part = "stock"   -- of the settlement shown: its stocks and prices, "production", "private" or "tavern"
 -- Who buys one resource: the businesses scroll, then the settlement itself, always seen. Above
 -- them three choices and the heads: 36 + 8 + 40 + 24 = 108. What is left for the businesses:
 -- 108 + 168 + 32 = 308, 8, a box of 24, 8, and the mission board at 348. While a sale is
 -- being chosen: 108 + 144 + 32 = 284, 8 above it.
-local BUYER, BUYER_WIDTH, BUYER_TOP, BUYER_ROOM, BUYER_LESS = 32, INNER - 8 - Kit.SCROLL, 108, 168, 144
+local BUYER, BUYER_WIDTH, BUYER_TOP, BUYER_ROOM, BUYER_LESS = 32, nil, 108, 168, 144
 local BOARD = 348
+-- A public installation; what is on its left ends at GAUGE_END, what can be sold is after it.
+local PUBLIC, GAUGE_END = 80, nil
+
+-- Read when the page is made: a phone has its own size (ui/window_mobile.lua). There the lines are
+-- higher, for the finger, and a sale is chosen over the page: 36 + 24 + 7 x 35 = 305, 8, two lines
+-- of words 16 apart, 29 high, 8, then the mission board, of 92 and 8.
+local function Measure()
+  COLUMN = math.floor(93 * Kit.WIDTH / 770)
+  BOX = Kit.WIDTH - RIGHT
+  INNER = BOX - 24
+  if Kit.Mobile() then
+    BOARD = Kit.HEIGHT - 100
+    ROW = math.min(48, math.floor((BOARD - 105) / 7))
+    HINT = 75 + 7 * ROW   -- the middle of the first one
+    PUBLIC = math.floor((HINT - 15 - HEAD) / 3)
+    BUYER = 36
+    BUYER_ROOM = BOARD - BUYER_TOP - BUYER - 40
+    BUYER_LESS = BUYER_ROOM
+  end
+  BUYER_WIDTH, GAUGE_END = INNER - 8 - Kit.SCROLL, INNER - 114
+end
+-- A place across the right panel, given for a width of 502.
+local function Across(x) return math.floor(x * INNER / 502 + 0.5) end
 local TRADED = { "Iron", "Wood", "Supplies" }   -- what a private business buys
 local SOLD_PUBLIC = { "Iron", "Wood", "Gold" }   -- what the public businesses buy
 local wanted = "Iron"
@@ -65,6 +88,7 @@ local function BuildCard(view, index)
     function(self) Choose(self.id) end)
   card.name = Kit.Letters(card, 12, -13, width - 24, 11, "LEFT", nil, true)
   card.zone = Middle(card, 12, -36, "LEFT", Kit.IVORY, SMALL)
+  card.party, card.Plate = Middle(card, width - 12 - Kit.OVER, -36, "RIGHT", Kit.GOLD, SMALL), Kit.Plate(card, width - 8 - Kit.OVER, -27, 18)
   -- A thread of gold above the figures, lost on the right.
   local thread = Skin.Icon(card, nil, 12, -56, width - 24, 1, "OVERLAY")
   thread:SetTexture("Interface\\Buttons\\WHITE8X8")
@@ -137,7 +161,7 @@ local function Sell(name, kind)
       if kind then return string.format(L("SELLING_TO"), L(kind), quantity, L(name), Outcome(kind, name, quote and quote.quantity or 0)) end
       return string.format(L("SELLING"), quantity, L(name))
     end,
-    Result = function(quote) return string.format(L("RECEIVE"), Whole(quote.net), Whole(quote.tax)) end,
+    sale = true,
     Confirm = function(quote) return UH.Market.Sell(id, name, quote, kind) end,
     Done = function(quote)
       local text = string.format(L("SOLD"), Whole(quote.quantity), L(name), Whole(quote.net), Whole(quote.tax))
@@ -160,9 +184,10 @@ local function SellTo(buyer)
   chooser.Start({
     action = "SELL",
     Quote = function(quantity) return Offer(buyer, quantity) end,
-    Title = function(quantity) return string.format(L("SELLING_PRIVATE"), quantity, L(name), NameOf(buyer)) end,
-    Result = function(quote)
-      local text = string.format(L("RECEIVE"), Whole(quote.net), Whole(quote.tax))
+    sale = true,
+    Title = function(quantity, quote)
+      local text = string.format(L("SELLING_PRIVATE"), quantity, L(name), NameOf(buyer))
+      if not quote then return text end
       -- Only for the same quantity: the settlement may not buy all of it.
       local public = UH.Market.Quote(buyer.place, name, quote.quantity)
       if not public or public.quantity ~= quote.quantity or public.net >= quote.net then return text end
@@ -182,9 +207,32 @@ local function Show(name)
   Window.note = nil
 end
 
+-- What it takes to start the party is said while the player chooses.
+local function SellToTavern()
+  local id = selected
+  chooser.Start({
+    action = "SELL",
+    Quote = function(quantity) return UH.Party.Quote(id, quantity) end,
+    Title = function(quantity, quote)
+      local text, tavern = string.format(L("SELLING_TAVERN"), quantity, L("Food")), UH.Party.State(id)
+      if not quote or not tavern or tavern.food + quote.quantity < tavern.size or tavern.left then return text end
+      return text .. " - " .. L("STARTS_PARTY")
+    end,
+    sale = true,
+    Confirm = function(quote) return UH.Party.Sell(id, quote) end,
+    Done = function(quote)
+      return L("TAVERN") .. " - " .. string.format(L("SOLD"), Whole(quote.quantity), L("Food"), Whole(quote.net), Whole(quote.tax))
+    end,
+  })
+end
+
 -- From the stocks: straight to the settlement, unless a business pays more. The player then
--- chooses among all the buyers.
+-- chooses among all the buyers. The Tavern takes the Food the settlement has enough of.
 local function SellBest(name)
+  if name == "Food" and not UH.Market.Buys(selected, name) then
+    Show("tavern")
+    return SellToTavern()
+  end
   local list = UH.Deals.Buyers(selected)[name]
   local best = list and Best(list)
   if not best or not Offer(best) then return Sell(name) end
@@ -204,42 +252,45 @@ local function Advise()
   end
 end
 
--- "320 / 560" on its gauge, in the middle unless left says where it starts.
+-- "320 / 5.6k" on its gauge, in the middle unless left says where it starts.
 local function StockBar(parent, x, y, width, left)
   local bar = Kit.Gauge(parent, x, y, width)
   bar.text = Kit.Middle(bar, left or width / 2, -8, left and "LEFT" or "CENTER", nil, "GameFontHighlightSmall")
   return bar
 end
 local function SetStock(bar, stock, limit)
-  bar.text:SetText(Whole(stock) .. " / " .. Whole(limit))
+  bar.text:SetText(Short(stock) .. " / " .. Short(limit))
   Kit.Level(bar, stock / limit)
 end
 
 -- Work under way, not a stock with its colors: always grey, with the time left at its end.
 local function Work(bar, right)
-  bar.fill:SetTexture("Interface\\AddOns\\unrealHomefront\\media\\bar")
-  bar.fill:SetTexCoord(0, 1, 0, 1)
+  bar.Set(nil, "BarWork")
+  bar.gauge.loops = true
   bar.wait = Kit.Middle(bar, right, -8, "RIGHT", nil, "GameFontHighlightSmall")
 end
 
 -- One public installation: its picture and name, a gauge that says what it measures, a
 -- line under it, and on the right what can be sold to it. The product it makes, if any,
--- stands before its gauge. What is on the left ends at 388, what is sold is after it.
-local PUBLIC, GAUGE_END = 80, 388
+-- stands before its gauge.
 local function BuildInstallation(view, index, icon, name, resources, kind)
   local product = Settlement.PRODUCT[kind]
   local card = Kit.View(view, 12, -(index - 1) * PUBLIC, INNER, PUBLIC)
   Kit.Stripe(card, index, 0, 0, INNER, PUBLIC)
   Skin.Icon(card, icon, 8, -8, 32)
-  Middle(card, 48, -16, "LEFT"):SetText(L(name))
+  card.name = Middle(card, 48, -16, "LEFT")
+  card.name:SetText(L(name))
   local x = product and 68 or 48
   card.bar = StockBar(card, x, -32, GAUGE_END - x, product and 8)
   if product then Skin.Icon(card.bar, product, -20, 0, 16) end
-  card.below = Middle(card, 48, -62, "LEFT", Kit.IVORY, SMALL)
+  -- On a phone the line before it may be two, and so may this one.
+  card.below = (kind and Middle or Kit.Sentence)(card, 48, Kit.Mobile() and (kind and -70 or -60) or -62, unpack(kind and { "LEFT", Kit.IVORY, SMALL }
+    or { INNER - 114 - 48, "LEFT", Kit.IVORY, SMALL }))
   card.sell = {}
+  local step = Kit.Mobile() and 40 or 34   -- a button of 32 or 26, and 8
   for row, resource in ipairs(resources) do
     -- One in the middle of the line, or two with 8 between them.
-    local y = #resources == 1 and -(PUBLIC - 26) / 2 or -(PUBLIC - 60) / 2 - (row - 1) * 34
+    local y = -(PUBLIC - 26 - (#resources - 1) * step) / 2 - (row - 1) * step
     Skin.Icon(card, resource, INNER - 106, y - 1, 24)
     card.sell[resource] = Kit.Button(card, INNER - 74, y, 70, L("SELL"), function() Sell(resource, kind) end, true, 26)
   end
@@ -251,11 +302,13 @@ local function BuildProduction(sale)
   view.cards = {}
   for index, kind in ipairs(Settlement.PUBLIC) do
     local card = BuildInstallation(view, index, Kit.ICONS[kind], kind, Settlement.RAW, kind)
-    Middle(card, 252, -16, "RIGHT", Kit.IVORY, SMALL):SetText(string.format(L("PRODUCT_STOCK"), L(Settlement.PRODUCT[kind])))
+    local stock = Middle(card, 252, -16, "RIGHT", Kit.IVORY, SMALL)
+    stock:SetText(string.format(L("PRODUCT_STOCK"), L(Settlement.PRODUCT[kind])))
+    Kit.Beside(stock, card.name, 252 - 48)
     Skin.Icon(card, Settlement.PRODUCT[kind], 256, -8, 16)
     card.stock = StockBar(card, 276, -8, GAUGE_END - 276)
     Work(card.bar, GAUGE_END - 68 - 8)
-    card.idle = Middle(card, 48, -40, "LEFT", Kit.ORANGE)   -- in the place of the gauge
+    card.idle = Kit.Sentence(card, 48, Kit.Mobile() and -34 or -40, GAUGE_END - 48, "LEFT", Kit.ORANGE)   -- in the place of the gauge
     -- Right after the words, whatever their length: a picture and a number each.
     card.below:SetText(L("SET_ASIDE_" .. kind))
     card.aside = {}
@@ -264,7 +317,7 @@ local function BuildProduction(sale)
       local icon = Skin.Icon(card, resource, 0, 0, 16)
       icon:ClearAllPoints()
       icon:SetPoint("LEFT", last, "RIGHT", 8, 0)
-      last = card:CreateFontString(nil, "OVERLAY", SMALL)
+      last = Kit.Write(card, SMALL)
       last:SetPoint("LEFT", icon, "RIGHT", 4, 0)
       card.aside[resource] = last
     end
@@ -282,11 +335,11 @@ end
 local function BuildBuyer(parent, x, y, index, click)
   local row, middle = Kit.View(parent, x, y, BUYER_WIDTH, BUYER), -BUYER / 2
   if index then Kit.Stripe(row, index, 0, 0, BUYER_WIDTH, BUYER) else row.line = Kit.Line(row, 0, 0, BUYER_WIDTH) end
-  row.icon = Skin.Icon(row, nil, 4, -4, 24)
+  row.icon = Skin.Icon(row, nil, 4, -(BUYER - 24) / 2, 24)
   row.name = Middle(row, 40, middle, "LEFT")
-  row.units = Middle(row, 248, middle, "RIGHT")
-  row.price = Middle(row, 340 - Kit.OVER, middle, "RIGHT")
-  row.gain = Middle(row, 396, middle, "RIGHT", Kit.GREEN)
+  row.units = Middle(row, Across(248), middle, "RIGHT")
+  row.price = Middle(row, Across(340) - Kit.OVER, middle, "RIGHT")
+  row.gain = Middle(row, Across(396), middle, "RIGHT", Kit.GREEN)
   row.yours = Middle(row, BUYER_WIDTH - 4, middle, "RIGHT", Kit.IVORY)
   row.yours:SetText(L("YOURS"))
   row.sell = Kit.Button(row, BUYER_WIDTH - 74, -(BUYER - 26) / 2, 70, L("SELL"), click, false, 26)
@@ -317,16 +370,19 @@ local function BuildPrivate(sale)
       wanted = name
       Window.Refresh()
     end, wide, -HEAD - 8, 40)
-    Skin.Icon(cell, name, 12, -8, 24)
-    Middle(cell, 44, -13, "LEFT"):SetText(L(name))
+    local text = Kit.Mobile() and 36 or 44
+    Skin.Icon(cell, name, text - 32, -8, 24)
+    cell.name = Middle(cell, text, -13, "LEFT")
+    cell.name:SetText(L(name))
     cell.gain = Middle(cell, wide - 8, -13, "RIGHT", Kit.GREEN)
-    cell.below = Middle(cell, 44, -28, "LEFT", Kit.IVORY, SMALL)
+    cell.below = Middle(cell, text, -28, "LEFT", Kit.IVORY, SMALL)
+    cell.left = wide - text - 6
     view.cells[name] = cell
   end
   local heads = 12 - BUYER_TOP
   Middle(view, 52, heads, "LEFT", Kit.IVORY, SMALL):SetText(L("HEAD_BUYER"))
-  Middle(view, 260, heads, "RIGHT", Kit.IVORY, SMALL):SetText(L("HEAD_UNITS"))
-  Middle(view, 352, heads, "RIGHT", Kit.IVORY, SMALL):SetText(L("PRICE"))
+  Middle(view, 12 + Across(248), heads, "RIGHT", Kit.IVORY, SMALL):SetText(L("HEAD_UNITS"))
+  Middle(view, 12 + Across(340), heads, "RIGHT", Kit.IVORY, SMALL):SetText(L("PRICE"))
   Kit.Line(view, 12, 1 - BUYER_TOP, BUYER_WIDTH)
   view.list = Kit.Scroll(view, 12, -BUYER_TOP, INNER)
   view.settlement = BuildBuyer(view, 12, -BUYER_TOP, nil, function() Sell(wanted) end)
@@ -334,18 +390,71 @@ local function BuildPrivate(sale)
   return view
 end
 
+-- The Tavern, in blocks apart from each other: its state, the two sales side by side, an arrow
+-- between them, then all that the party gives. The frame tells the step: gold for the one that
+-- matters now, grey for a closed one.
+-- Down: 52 + 92 + 8 + 92 = 244, and 36 + 244 = 280. Across: 2 x 243 + 16 = 502.
+local BLOCK, BLOCK_TOP = 92, -52
+local BLOCK_FACE = { now = "RowSelected", normal = "RowNormal", closed = "RowPending" }
+local function Block(view, x, y, width, icon, title)
+  local block = Kit.View(view, x, y, width, BLOCK)
+  local face = Skin.Box(block, "RowNormal", Skin.CARD)
+  Skin.Icon(block, icon, 12, -8, 24)
+  block.title = Middle(block, 44, -20, "LEFT")
+  block.title:SetText(L(title))
+  function block.Mark(state)
+    Skin.Face(face, BLOCK_FACE[state])
+    Kit.Color(block.title, state == "now" and Kit.HEADING or state == "closed" and Kit.GREY or Kit.WHITE)
+  end
+  return block
+end
+-- A figure of the party, a word under it. font: small when the word is only its name.
+local function Gain(block, x, icon, font)
+  Skin.Icon(block, icon, x + 12, -50, 24)
+  local value, word = Middle(block, x + 44, -54, "LEFT"), Middle(block, x + 44, -71, "LEFT", Kit.IVORY, font)
+  return value, word
+end
+local function BuildTavern(panel)
+  local SALE_WIDTH = (INNER - 16) / 2
+  local view = Kit.View(panel, 0, -HEAD, BOX, 244)
+  Skin.Icon(view, Kit.ICONS.tavern, 12, -8, 32)
+  view.title = Middle(view, 56, -16, "LEFT", Kit.WHITE, "GameFontNormalLarge")
+  view.what = Middle(view, 56, -35, "LEFT", Kit.IVORY)
+  local function Sold(x, icon, title, click)
+    local block = Block(view, x, BLOCK_TOP, SALE_WIDTH, icon, title)
+    block.done = Skin.Icon(block, "Check", SALE_WIDTH - 12 - 16, -12, 16)
+    block.what = Middle(block, 12, -44, "LEFT", Kit.IVORY)
+    block.bar = StockBar(block, 12, -61, SALE_WIDTH - 24 - 70 - 8)
+    block.sell = Kit.Button(block, SALE_WIDTH - 12 - 70, -56, 70, L("SELL"), click, false, 26)
+    return block
+  end
+  view.stock = Sold(12, "Food", "TAVERN_STOCK", function() Sell("Food") end)
+  view.gauge = Sold(12 + SALE_WIDTH + 16, Kit.ICONS.tavern, "TAVERN_GAUGE", SellToTavern)
+  Skin.Icon(view, "Next", 12 + SALE_WIDTH, BLOCK_TOP - (BLOCK - 16) / 2, 16)
+  -- 150 + 152 + 200 = 502: the homes say what to sell, in longer words.
+  local party = Block(view, 12, BLOCK_TOP - BLOCK - 8, INNER, Kit.ICONS.tavern, "TAVERN_PARTY")
+  Kit.Line(party, 12, -36, INNER - 24)
+  party.people, party.peopleWord = Gain(party, 0, "Population", SMALL)
+  party.growth, party.growthWord = Gain(party, Across(150), "TrendUp", SMALL)
+  party.homes, party.homesWord = Gain(party, Across(302), "Housing")
+  for _, x in ipairs({ 150, 302 }) do Skin.Icon(party, "ResourceDivider", Across(x), -47, 1, 30) end
+  view.party = party
+  return view
+end
+
 -- The mission board, under what the settlement buys.
 local function BuildBoard(sale)
   local board = Kit.View(sale, 0, -BOARD, BOX, Kit.HEIGHT - BOARD - 8)
   Kit.Line(board, 12, 0, INNER)
-  Skin.Icon(board, "Tasks", 16, -4, 24)
+  Skin.Icon(board, "Hunting", 16, -4, 24)
   Middle(board, 52, -16, "LEFT", Kit.HEADING):SetText(L("HUNT"))
+  local mobile = Kit.Mobile()
   board.security = Middle(board, BOX - 12, -16, "RIGHT", Kit.IVORY, SMALL)
   local H = UH.Settings.hunt
   board.about = string.format(L("HUNT_RULE"), H.monsters, H.crowns, UH.Settings.security.perMission)
-  board.rule = Middle(board, 52, -34, "LEFT", Kit.IVORY)
-  board.status = Middle(board, 52, -63, "LEFT")
-  board.button = Kit.Button(board, BOX - 12 - 150, -48, 150, "", function()
+  board.rule = Kit.Sentence(board, 52, -34, BOX - 64, "LEFT", Kit.IVORY)
+  board.status = Middle(board, 52, mobile and -74 or -63, "LEFT")
+  board.button = Kit.Button(board, BOX - 12 - 150, mobile and -59 or -48, 150, "", function()
     if UH.Hunt.Current() then
       if UH.Hunt.GiveUp() then Window.Say(L("HUNT_LEFT")) end
     else
@@ -384,50 +493,75 @@ end
 -- On the left the settlement itself, on the right what it buys.
 local function BuildTown(view)
   town = Kit.View(view, 0, 0, Kit.WIDTH, Kit.HEIGHT)
-  local side, LINE = Kit.Panel(town, 0, 0, SIDE, Kit.HEIGHT), 36
+  local side, LINE, CELL = Kit.Panel(town, 0, 0, SIDE, Kit.HEIGHT), 36, 26
+  local mobile = Kit.Mobile()
+  -- On a phone the zone takes two lines, for larger numbers: 320, 24, 2 x 26 = 396, 8, then the
+  -- button, 46 high with the edge. What a higher screen gives goes to the seven lines.
+  if mobile then
+    local more = math.floor((Kit.HEIGHT - 450) / 7)
+    LINE, CELL = math.min(44, LINE + more), math.min(44, CELL + more)
+  end
   town.picture, town.title = BuildBanner(side)
   local function Id() return selected end
-  -- From its number down to the treasury, each on a line of 36. All end 12 from the edge.
+  -- From its number down to the treasury, each on a line. All end 12 from the edge.
   local function Fact(icon, label, y, over) return Kit.Fact(side, icon, L(label), y, LINE, SIDE - 12 - (over or 0)) end
   local population, _, people = Fact("Population", "PEOPLE", -92)
   town.population, town.help = population, Kit.PopulationHelp(side, people, Id)
   town.trendIcon = Kit.PopulationArrow(side, population)
-  town.populationBar = Kit.PopulationBar(side, 44, -128, SIDE - 56, Id)
-  town.trend = Middle(side, 44, -156, "LEFT")   -- keeps its place when there is nothing to say
-  local top = -168
+  town.populationBar = Kit.PopulationBar(side, 44, -92 - LINE, SIDE - 56, Id)
+  town.trend = Middle(side, 44, -120 - LINE, "LEFT")   -- keeps its place when there is nothing to say
+  local top = -132 - LINE
   town.homes = Fact("Housing", "HOMES", top)
   local happiness, mask, happy = Fact("HappinessNeutral", "HAPPINESS", top - LINE)
   town.happiness, town.mask, town.happinessHelp = happiness, mask, Kit.HappinessHelp(side, happy, Id)
   local security, _, safe = Fact("Security", "SECURITY_LEVEL", top - 2 * LINE)
   town.security, town.securityHelp = security, Kit.SecurityHelp(side, safe, Id)
   town.treasury = Fact("Treasury", "TREASURY", top - 3 * LINE, Kit.OVER)
-  Kit.Line(side, 12, -320, SIDE - 24)
-  Middle(side, SIDE / 2, -334, "CENTER", Kit.IVORY, SMALL):SetText(L("ZONE"))
+  top = top - 4 * LINE - 8
+  Kit.Line(side, 12, top, SIDE - 24)
+  Middle(side, SIDE / 2, top - 14, "CENTER", Kit.IVORY, SMALL):SetText(L("ZONE"))
   town.nature = {}
+  local columns = mobile and 2 or #NATURE
+  local wide = (SIDE - 24) / columns
   for index, resource in ipairs(NATURE) do
-    local x = 12 + (index - 1) * (SIDE - 24) / #NATURE
-    Skin.Icon(side, resource, x, -348, 24)
-    town.nature[resource] = Middle(side, x + 28, -360, "LEFT", nil, SMALL)
+    local x = 12 + (index - 1) % columns * wide
+    local y = mobile and top - 24 - CELL * (math.floor((index - 1) / columns) + 0.5) or top - 40
+    Skin.Icon(side, resource, x, y + 12, 24)
+    town.nature[resource] = Middle(side, x + (mobile and 32 or 28), y, "LEFT", nil, not mobile and SMALL or nil)
+    town.nature[resource].room = wide - 32
   end
   Kit.Button(side, 12, -Kit.HEIGHT + 42, SIDE - 24, L("BACK"), function() Choose(nil) end)
 
   local panel = Kit.Panel(town, RIGHT, 0, BOX, Kit.HEIGHT)
   town.choices = {}
-  local wide = (INNER - 16) / 3   -- 8 apart
-  for index, one in ipairs({ { "stock", "STOCK" }, { "production", "PRODUCTION" }, { "private", "PRIVATE" } }) do
-    town.choices[one[1]] = Kit.Choice(panel, 12 + (index - 1) * (wide + 8), L(one[2]), function()
+  -- As wide as their words need, 8 apart: 84 + 2 x 150 + 94 + 3 x 8 = 502.
+  local x, share, wide = 12, (INNER - 24) / 478, { 84, 150, 150, 94 }
+  if Kit.Mobile() then wide = { 72, 162, 164, 80 } end
+  for index, one in ipairs({ { "stock", "STOCK" }, { "production", "PRODUCTION" }, { "private", "PRIVATE" }, { "tavern", "TAVERN" } }) do
+    one[3] = wide[index]
+    town.choices[one[1]] = Kit.Choice(panel, x, L(one[2]), function()
       Show(one[1])
       if part == "private" then Advise() end
       Window.Refresh()
-    end, wide)
+    end, one[3] * share)
+    x = x + one[3] * share + 8
   end
   local sale = Kit.View(panel, 0, 0, BOX, SALE)
-  town.parts = { stock = sale, production = BuildProduction(panel), private = BuildPrivate(panel) }
+  town.parts = { stock = sale, production = BuildProduction(panel), private = BuildPrivate(panel), tavern = BuildTavern(panel) }
   -- Tight: the texts start as in a narrow panel. Where each column of numbers ends.
-  local BAR, STOCK = 126, 86
-  local USED, RESERVE, PRICE, CARRIED = 248, 300, 380, 432
+  local NAME, BAR, STOCK = 44, Across(126), Across(86)
+  local USED, RESERVE, PRICE, CARRIED = Across(248), Across(300), Across(380), Across(432)
+  local heads = { PER_DAY = USED, RESERVE = RESERVE, PRICE = PRICE, CARRIED = CARRIED }
+  -- On a phone the letters are larger: what is carried goes under the name, and what is used a day
+  -- under the days left, each with its words. The names start as the sentences under them.
+  if mobile then
+    NAME, BAR, STOCK, RESERVE, PRICE = 52, Across(150), Across(94), Across(336), Across(432)
+    heads = { RESERVE = RESERVE, PRICE = PRICE }
+  end
+  local named, bought = BAR - NAME - (mobile and 8 or 4), RESERVE - BAR - STOCK - 8   -- the room of a name, and of Gold's words
+  local first, second = mobile and 8 or 0, mobile and -8 or 0   -- the two lines, from the middle
   Middle(sale, BAR + STOCK / 2, -HEAD - 12, "CENTER", Kit.IVORY, SMALL):SetText(L("STOCK"))
-  for key, x in pairs({ PER_DAY = USED, RESERVE = RESERVE, PRICE = PRICE, CARRIED = CARRIED }) do
+  for key, x in pairs(heads) do
     Middle(sale, x, -HEAD - 12, "RIGHT", Kit.IVORY, SMALL):SetText(L(key))
   end
   Kit.Line(sale, 12, -HEAD - 23, INNER)
@@ -437,25 +571,31 @@ local function BuildTown(view)
     local y = top - ROW / 2   -- its middle
     Kit.Stripe(sale, index, 12, top, INNER, ROW)
     Skin.Icon(sale, name, 16, y + 12, 24)
-    Middle(sale, 44, y, "LEFT"):SetText(L(name))
-    local row = { price = Middle(sale, PRICE - Kit.OVER, y, "RIGHT"), carried = Middle(sale, CARRIED, y, "RIGHT"),
+    local label = Middle(sale, NAME, y + first, "LEFT")
+    label:SetText(L(name))
+    Kit.Fit(label, named)
+    local row = { price = Middle(sale, PRICE - Kit.OVER, y, "RIGHT"),
+      carried = mobile and Middle(sale, NAME, y + second, "LEFT", Kit.IVORY, SMALL) or Middle(sale, CARRIED, y, "RIGHT"),
       sell = Kit.Button(sale, BOX - 16 - 70, y + 13, 70, L("SELL"), function() SellBest(name) end, true, 26) }
+    row.carried.room = named
     row.bar = StockBar(sale, BAR, y + 8, STOCK)
     if name ~= "Gold" then
-      row.used = Middle(sale, USED, y, "RIGHT", nil, SMALL)
-      row.reserve = Middle(sale, RESERVE, y, "RIGHT", nil, SMALL)
+      row.used = Middle(sale, mobile and RESERVE or USED, y + second, "RIGHT", nil, SMALL)
+      row.reserve = Middle(sale, RESERVE, y + first, "RIGHT", nil, not mobile and SMALL or nil)
       -- Grey: only used when the settlement makes something.
       if UH.Business.USED[name] then Kit.Color(row.used, Kit.GREY) end
     else   -- not kept in stock: its gauge is what was bought today
       row.reserve = Middle(sale, RESERVE, y, "RIGHT", nil, SMALL)
+      row.reserve.room = bought
     end
     town.rows[index] = row
   end
   chooser = Kit.Chooser(panel, -SALE)
-  -- In the place of the sale while none is being chosen: where to sell and what
-  -- happiness follows.
-  town.hint = Middle(panel, 52, -SALE - 20, "LEFT")
-  town.rule = Middle(panel, 52, -SALE - 38, "LEFT")
+  if not Kit.Mobile() then Kit.Line(chooser.panel, 12, 8, INNER) end   -- between what is above and the sale: 284 at most, then 8
+  -- In the place of the sale while none is being chosen: where to sell, or why a button is grey.
+  town.hint = Middle(panel, 52, -HINT, "LEFT")
+  town.rule = Middle(panel, 52, -HINT - (mobile and 16 or 18), "LEFT", nil, mobile and SMALL or nil)
+  town.wide = BOX - 52 - 12
   town.loading = Middle(panel, BOX / 2, -HEAD - (Kit.HEIGHT - HEAD) / 2)
   town.board = BuildBoard(panel)
 end
@@ -463,13 +603,16 @@ end
 local function RefreshCard(card)
   local state = UH.Market.State(card.id)
   local happiness = state and Settlement.Happiness(state)
-  Skin.Cover(card.picture, PictureOf(card.id))
+  Skin.Cover(card.picture, PictureOf(card.id), "top")
   card.Shade(12 + math.max(card.name.wide, card.zone:GetStringWidth() or 0))
   card.homes:SetText(state and Whole(state.population) .. " / " .. Whole(state.housing) or "...")
   Kit.SetPopulationTrend(card.trend, state and UH.Market.Trend(state))
   -- Right after the numbers, whatever their length.
   card.trend:ClearAllPoints()
   card.trend:SetPoint("LEFT", card.homes, "LEFT", (card.homes:GetStringWidth() or 0) + 4, 0)
+  local party = Kit.Party(state)
+  card.party:SetText(party or "")
+  card.Plate(party and card.party:GetStringWidth() + 8 or 0)
   card.happiness:SetText(happiness and string.format(L("PERCENT"), math.floor(happiness)) or "...")
   if happiness then Kit.HappinessColor(card.happiness, happiness) else Kit.Color(card.happiness, Kit.WHITE) end
   Kit.HappinessIcon(card.mask, happiness)
@@ -546,6 +689,7 @@ local function RefreshBoard()
     text = string.format(L("HUNT_TODAY"), UH.Hunt.Today(), H.perDay)
   end
   board.status:SetText(text)
+  Kit.Fit(board.status, BOX - 52 - 12 - 150 - 10)
   Kit.Color(board.status, color)
   board.rule:SetText(hunt and hunt.kills < H.monsters and L("GIVE_UP_COST") or board.about)
   Kit.Label(board.button, L(hunt and "GIVE_UP" or "ACCEPT"))
@@ -560,15 +704,6 @@ local function Clock(seconds)
   return string.format("%d:%02d:%02d", math.floor(minutes / 60), minutes % 60, seconds % 60)
 end
 
--- An estimate: "1d 10h", "3h 05min" or "12 min".
-local function Span(seconds)
-  local minutes = math.ceil(seconds / 60)
-  local hours = math.floor(minutes / 60)
-  if hours >= 24 then return string.format(L("DAYS_HOURS"), math.floor(hours / 24), hours % 24) end
-  if hours > 0 then return string.format(L("HOURS_MINUTES"), hours, minutes % 60) end
-  return string.format(L("MINUTES"), minutes)
-end
-
 -- Its gauge fills once per unit, and the stock grows by that unit when it is full. Only
 -- a very large settlement counts by 10 or more: one unit would take less than 10 seconds.
 local function SetNext(bar, one)
@@ -577,7 +712,7 @@ local function SetNext(bar, one)
   local part = one.stock / step - math.floor(one.stock / step)
   bar.Set(part)
   bar.text:SetText(string.format(L("BATCH"), Whole(step), Clock((1 - part) * step / one.amount * 3600)))
-  bar.wait:SetText(one.wait and string.format(L("TIME_FOR_ALL"), Span(one.wait)) or "")
+  bar.wait:SetText(one.wait and string.format(L("TIME_FOR_ALL"), Kit.Span(one.wait)) or "")
 end
 
 -- What the public forge and workshop are doing, the Gold bought today by the mint and
@@ -620,6 +755,7 @@ local function RefreshProduction(state, here)
   local more, left = math.floor(Money.MintRemaining(state, Money.Day(now)) / rate), math.ceil((86400 - now % 86400) / 60)
   mint.today:SetText(more > 0 and string.format(L("MINT_MORE"), Whole(more))
     or string.format(L("MINT_FULL"), math.floor(left / 60), left % 60))
+  Kit.Beside(mint.today, mint.name, GAUGE_END - 48)
   local _, yours = Money.GoldParts(1)
   mint.below:SetText(string.format(L("MINT_SPLIT"), Whole(rate), Whole(yours), Whole(rate - yours)))
   Kit.Enabled(mint.sell.Gold, here and UH.Market.Buys(selected, "Gold"))
@@ -631,7 +767,9 @@ local function RefreshPrivate(state, here, lists)
   for _, name in ipairs(TRADED) do
     local cell, best = view.cells[name], Best(lists[name])
     cell.gain:SetText(best and "+" .. string.format(L("PERCENT"), best.gain) or "")
+    Kit.Fit(cell.name, cell.left - 6 - (cell.gain:GetStringWidth() or 0))
     cell.below:SetText(best and L("CARRIED") .. " " .. Whole(UH.Purse.Get(name) or 0) or L("NO_BUYER"))
+    Kit.Fit(cell.below, cell.left)
     Kit.Enabled(cell, name ~= wanted)
   end
   local list = lists[wanted]
@@ -674,6 +812,83 @@ local function RefreshPrivate(state, here, lists)
     or best and L("PAY_MORE") or why and Kit.Reason(why) or L("NO_BUYERS"))
 end
 
+-- Its state, the step that matters now, and what the player can do about it.
+local TITLES = { hungry = { "TAVERN_CLOSED", Kit.IVORY }, open = { "TAVERN_OPEN", Kit.GREEN }, full = { "TAVERN_FULL", Kit.GOLD },
+  party = { "TAVERN_ON", Kit.GOLD }, rest = { "TAVERN_REST", Kit.IVORY } }
+local function RefreshTavern(settlement, here)
+  local view, tavern = town.parts.tavern, UH.Party.State(selected)
+  local V, phase = UH.Settings.tavern, tavern.phase
+  local stock, gauge, party, on = view.stock, view.gauge, view.party, phase == "party"
+  local span = tavern.left and Kit.Span(tavern.left)
+  local title = TITLES[span and (phase == "hungry" or phase == "open") and "rest" or phase]
+  view.title:SetText(L(title[1]))
+  Kit.Color(view.title, title[2])
+  view.what:SetText(on and string.format(L("TAVERN_LEFT"), V.growthTimes, span)
+    or phase == "full" and string.format(L("TAVERN_WAITS"), span or "-")
+    or span and string.format(L("TAVERN_RESTS"), span)
+    or phase == "hungry" and string.format(L("TAVERN_OPENS"), Whole(tavern.stock))
+    or string.format(L("TAVERN_NEEDS"), Whole(tavern.size - tavern.food)))
+  Kit.Fit(view.what, BOX - 56 - 12)
+
+  -- What a block pays for each Food, or why nothing can be sold there, beside its grey button.
+  local none = here and (UH.Purse.Get("Food") or 0) < 1
+  local function Pays(block, unit, refusal)
+    local poor = refusal == "poor"
+    block.what:SetText(poor and L("TAVERN_POOR") or none and L("WHY_none")
+      or string.format(L("TAVERN_PAYS"), Crowns(string.format("%.2f", unit))))
+    Kit.Fit(block.what, block:GetWidth() - 24)
+    Kit.Color(block.what, (poor or none) and Kit.ORANGE or Kit.IVORY)
+  end
+  local filled = tavern.stock < 1
+  stock.Mark(phase == "hungry" and "now" or "normal")
+  Kit.Shown(stock.done, filled)
+  if filled then
+    stock.what:SetText(L("TAVERN_STOCKED"))
+    Kit.Color(stock.what, Kit.IVORY)
+  else
+    Pays(stock, Sale.Unit(settlement, "Food"), Sale.Refusal(settlement, "Food"))
+  end
+  SetStock(stock.bar, settlement.stock.Food, UH.Price.Limit(settlement, "Food"))
+  Kit.Enabled(stock.sell, here and UH.Market.Buys(selected, "Food"))
+
+  gauge.Mark(phase == "open" and "now" or phase == "full" and "normal" or "closed")
+  Kit.Shown(gauge.done, phase == "full")
+  if phase == "open" then
+    Pays(gauge, tavern.unit, Tavern.Refusal(settlement))
+  else
+    gauge.what:SetText(L(on and "TAVERN_GAUGE_OFF" or phase == "hungry" and "TAVERN_GAUGE_CLOSED" or "TAVERN_FULL"))
+    Kit.Color(gauge.what, phase == "full" and Kit.IVORY or Kit.GREY)
+  end
+  gauge.bar.text:SetText(on and "-" or Short(tavern.food) .. " / " .. Short(tavern.size))
+  gauge.bar.Set(on and 0 or tavern.food / tavern.size, "BarNormal")
+  Kit.Enabled(gauge.sell, here and UH.Party.Buys(selected))
+
+  party.Mark((on or phase == "full") and "now" or "normal")
+  party.people:SetText("+" .. (on and string.format(L("PERCENT"), V.arrivePercent) or Whole(Tavern.Coming(settlement))))
+  party.peopleWord:SetText(L(on and "TAVERN_CAME" or "TAVERN_COME"))
+  party.growth:SetText("x" .. V.growthTimes)
+  party.growthWord:SetText(on and L("TAVERN_GROWTH_ON") or string.format(L("TAVERN_GROWTH"), V.partyHours))
+  -- Homes for all of them, or how many Materials would build the others.
+  local missing = tavern.people - tavern.homes
+  if missing > 0 then
+    party.homes:SetText(string.format(L("TAVERN_HOMELESS"), Whole(missing)))
+    party.homesWord:SetText(tavern.materials > 0 and string.format(L("TAVERN_SELL_MATERIALS"), Whole(tavern.materials)) or L("TAVERN_BUILDING"))
+  else
+    party.homes:SetText(string.format(L("TAVERN_FREE"), Whole(tavern.homes)))
+    party.homesWord:SetText(L(on and tavern.people == 0 and "TAVERN_HOUSED" or "TAVERN_ENOUGH"))
+  end
+  Kit.Fit(party.homesWord, INNER - Across(302) - 44 - 6)
+  Kit.Color(party.homes, missing > 0 and Kit.ORANGE or Kit.WHITE)
+  Kit.Fit(gauge.what, gauge:GetWidth() - 24)
+  Kit.Fit(party.peopleWord, Across(150) - 44 - 6)
+  Kit.Fit(party.growthWord, Across(302) - Across(150) - 44 - 6)
+  Kit.Fit(party.homes, INNER - Across(302) - 44 - 6)
+  -- One button in gold: the one of the step that matters.
+  local free = not chooser.panel:IsShown()
+  Kit.Main(stock.sell, free and phase == "hungry")
+  Kit.Main(gauge.sell, free and phase == "open")
+end
+
 -- Why what the character carries cannot be sold here, or nil: a grey button says nothing.
 local function Refused(list)
   local names, first = {}, nil
@@ -689,6 +904,7 @@ local function Refused(list)
 end
 
 local function RefreshTown()
+  Kit.About(selected)
   for name, view in pairs(town.parts) do
     Kit.Shown(view, part == name)
     Kit.Enabled(town.choices[name], part ~= name)
@@ -726,38 +942,45 @@ local function RefreshTown()
   -- Before the number, which ends with those under it.
   town.trendIcon:ClearAllPoints()
   town.trendIcon:SetPoint("RIGHT", town.population, "RIGHT", -(town.population:GetStringWidth() or 0) - 4, 0)
-  town.trend:SetText((trend == "up" or trend == "down") and L("TREND_" .. trend) or "")   -- "full" is in the gauge
-  Kit.Color(town.trend, trend == "up" and Kit.GREEN or Kit.RED)
+  local party = Kit.Party(state)   -- "full" is in the gauge
+  town.trend:SetText(party or (trend == "up" or trend == "down") and L("TREND_" .. trend) or "")
+  Kit.Fit(town.trend, SIDE - 44 - 8)
+  Kit.Color(town.trend, party and Kit.GOLD or trend == "up" and Kit.GREEN or Kit.RED)
   town.homes:SetText(Whole(state.population) .. " / " .. Whole(state.housing))
+  Kit.Fit(town.homes)
   town.happiness:SetText(string.format(L("PERCENT"), math.floor(Settlement.Happiness(state))))
   Kit.HappinessColor(town.happiness, Settlement.Happiness(state))
   Kit.HappinessIcon(town.mask, Settlement.Happiness(state))
   town.treasury:SetText(Crowns(Whole(state.treasury)))
+  Kit.Fit(town.treasury)
   local zone = UH.Hunt.Zone(selected)
   local security = UH.Security.Percent(zone and UH.Owner.Security(zone) or 0)
   town.security:SetText(string.format(L("PERCENT"), security))
   Kit.HappinessColor(town.security, security)   -- the same colors
   for _, resource in ipairs(NATURE) do
     town.nature[resource]:SetText(state.zone and string.format(L("PERCENT"), state.zone[resource] or 0) or "-")
+    Kit.Fit(town.nature[resource])
   end
   local made, lists = UH.Market.Production(selected), UH.Deals.Buyers(selected)
   local grey = {}   -- what no one buys now
   for index, resource in ipairs(SHOWN) do
     local row = town.rows[index]
-    local held = UH.Market.Held(selected, resource)
+    local held = UH.Market.Held(selected, resource) or UH.Purse.Get(resource)   -- "-" only while it is not known
     if resource == "Gold" then
       -- The gauge is empty in the morning and full when no more is bought that day.
       local cap = Money.MintCap(state.population)
       local gone, rate = cap - Money.MintRemaining(state, Money.Day(UH.Network.Now())), UH.Settings.money.crownsPerGold
-      row.bar.text:SetText(Whole(gone / rate) .. " / " .. Whole(cap / rate))
+      row.bar.text:SetText(Short(gone / rate) .. " / " .. Short(cap / rate))
       row.bar.Set(gone / cap, "BarNormal")
       row.reserve:SetText(L("TODAY"))
+      Kit.Fit(row.reserve)
     else
       -- The gauge is full when the settlement stops buying.
       -- What is made there reads the same here and under Production.
       local maker = made[UH.Business.MAKER[resource]]
       SetStock(row.bar, maker and maker.stock or state.stock[resource], UH.Price.Limit(state, resource))
-      row.used:SetText("-" .. Whole(UH.Price.Need(state, resource)))
+      local used = "-" .. Whole(UH.Price.Need(state, resource))
+      row.used:SetText(Kit.Mobile() and string.format(L("OUTPUT_DAY"), used) or used)
       local days = Settlement.Days(state, resource)
       row.reserve:SetText(string.format(L("RESERVE_DAYS"), days))
       -- Red: too little Food or Tools to keep the population.
@@ -766,14 +989,15 @@ local function RefreshTown()
       Kit.Color(row.reserve, low and Kit.RED or Kit.WHITE)
     end
     row.price:SetText(Crowns(string.format("%.2f", Sale.Unit(state, resource))))
-    row.carried:SetText(held and Whole(held) or "-")
+    row.carried:SetText((Kit.Mobile() and L("CARRIED") .. " " or "") .. (held and Whole(held) or "-"))
+    Kit.Fit(row.carried)
     -- A business may still buy what the settlement has enough of.
     local best = lists[resource] and Best(lists[resource])
-    local sold = UH.Market.Buys(selected, resource) or best and Offer(best) ~= nil
+    local sold = UH.Market.Buys(selected, resource) or best and Offer(best) ~= nil or resource == "Food" and UH.Party.Buys(selected)
     if not sold then grey[#grey + 1] = resource end
     Kit.Enabled(row.sell, here and sold)
   end
-  town.hint:SetText(L(here and "HERE" or "GO"))
+  town.hint:SetText(here and "" or L("GO"))
   chooser.Refresh(here)
   -- One action in gold: the one of the sale, once it begins.
   local free = not chooser.panel:IsShown()
@@ -784,9 +1008,19 @@ local function RefreshTown()
   Kit.Main(town.parts.production.mint.sell.Gold, free)
   if part == "production" then RefreshProduction(state, here) end
   if part == "private" then RefreshPrivate(state, here, lists) end
-  local refused = here and Refused(part == "production" and SOLD_PUBLIC or grey)
-  town.rule:SetText(refused or string.format(L("HAPPY_RULE"), UH.Settings.settlement.fullHappinessDays))
-  Kit.Color(town.rule, refused and Kit.ORANGE or Kit.GREY)
+  local refused
+  if part == "tavern" then
+    RefreshTavern(state, here)
+    -- A party does nothing for the growth of an unhappy settlement: the first thing to know then.
+    local stable = UH.Settings.settlement.stableHappinessPercent
+    if Settlement.Happiness(state) <= stable then refused = string.format(L("TAVERN_RULE"), stable)
+    end
+  elseif here then
+    refused = Refused(part == "production" and SOLD_PUBLIC or grey)
+  end
+  town.rule:SetText(refused or "")
+  Kit.Fit(town.rule, town.wide)
+  Kit.Color(town.rule, Kit.ORANGE)
   Kit.Shown(town.hint, free and part ~= "private")
   Kit.Shown(town.rule, free and part ~= "private")
   RefreshBoard()
@@ -798,6 +1032,7 @@ Window.Page({
   label = "TITLE",
   icon = "Settlements",
   Build = function(view)
+    Measure()
     BuildList(view)
     BuildTown(view)
   end,

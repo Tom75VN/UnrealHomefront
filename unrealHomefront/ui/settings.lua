@@ -16,12 +16,30 @@ local function Build(parent)
   local panel = Kit.Panel(parent, 0, 0, width, Kit.HEIGHT, nil, L("SETTINGS"))
   Kit.Middle(panel, width / 2, -52, "CENTER", Kit.HEADING):SetText(L("LANGUAGE"))
   Kit.Middle(panel, width / 2, -70, "CENTER", Kit.IVORY):SetText(L("LANGUAGE_HINT"))
-  local rows, reload, state = {}, nil, nil
+  local rows, reload, state, icon = {}, nil, nil, nil
+  local sizable, slider, amount, less, more = Window.Sizable()
+  local core = UH.Core()
+  local phone = core and core.Mobile()
+  -- On PC the window size needs the room, on a phone the icon on the screen.
+  local line = sizable and 32 or phone and 36 or ROW
   Kit.Line(panel, (width - WIDE) / 2, 1 - TOP, WIDE)
   local function Refresh()
     local chosen = UH.ChosenLanguage()
     for language, row in pairs(rows) do row.Mark(language == chosen and "Selected" or "Normal") end
     Kit.Shown(reload, chosen ~= UH.Language())
+    -- Not while it is held: it would go back to the size before.
+    if slider and not slider.grip.Held() then
+      local sizes, size = Window.SIZES, Window.Size()
+      slider.Set(sizes.least / sizes.step, sizes.most / sizes.step, size / sizes.step)
+      amount:SetText(size .. "%")
+      Kit.Enabled(less, size > sizes.least)
+      Kit.Enabled(more, size < sizes.most)
+    end
+    if icon then
+      local on = UH.HudButton()
+      icon:SetText(L(on and "SYNC_ON" or "SYNC_OFF"))
+      Kit.Color(icon, on and Kit.GREEN or Kit.GREY)
+    end
     if state then
       local on = UH.Web.AtLogin()
       state:SetText(L(on and "SYNC_ON" or "SYNC_OFF"))
@@ -29,7 +47,7 @@ local function Build(parent)
     end
   end
   for index, language in ipairs(UH.LANGUAGES) do
-    local row = Kit.Row(panel, index, (width - WIDE) / 2, -TOP - (index - 1) * ROW, WIDE, ROW, function()
+    local row = Kit.Row(panel, index, (width - WIDE) / 2, -TOP - (index - 1) * line, WIDE, line, function()
       UH.ChooseLanguage(language)
       Refresh()
     end)
@@ -38,19 +56,52 @@ local function Build(parent)
     flag:SetWidth(32)
     flag:SetHeight(18)
     flag:SetTexture(FLAGS .. language)
-    row.name = Kit.Middle(row, 52, -ROW / 2, "LEFT")
+    row.name = Kit.Middle(row, 52, -line / 2, "LEFT")
     row.name:SetText(L("LANG_" .. language))
     if language == UH.GameLanguage() then
-      Kit.Middle(row, WIDE - 12, -ROW / 2, "RIGHT", Kit.GREY, "GameFontHighlightSmall"):SetText(L("LANGUAGE_GAME"))
+      Kit.Middle(row, WIDE - 12, -line / 2, "RIGHT", Kit.GREY, "GameFontHighlightSmall"):SetText(L("LANGUAGE_GAME"))
     end
     rows[language] = row
   end
-  reload = Kit.Button(panel, (width - 220) / 2, -TOP - #UH.LANGUAGES * ROW - 8, 220, L("RELOAD"), function() ReloadUI() end, true, 34)
+  reload = Kit.Button(panel, (width - 220) / 2, -TOP - #UH.LANGUAGES * line - 8, 220, L("RELOAD"), function() ReloadUI() end, true, 34)
+  -- Under the reload button: 8, 34 and 8.
+  local top = -TOP - #UH.LANGUAGES * line - 50
+  if sizable then
+    local left = (width - WIDE) / 2
+    Kit.Line(panel, left, top, WIDE)
+    Kit.Middle(panel, left + 12, top - ROW / 2, "LEFT"):SetText(L("WINDOW_SIZE"))
+    local step, y = Window.SIZES.step, top - (ROW - 26) / 2
+    local function Apply(size)
+      Window.SetSize(size)
+      Refresh()
+    end
+    -- From 180: the button, 8, the bar of 150, 8, the button; then the size, at the edge.
+    less = Kit.Button(panel, left + 180, y, 30, "-", function() Apply(Window.Size() - step) end, false, 26)
+    -- The size is applied on release: the window, and this bar with it, would move under the mouse.
+    slider = Kit.Slider(panel, left + 218, top - (ROW - Kit.SLIDER) / 2, 150,
+      function(value) amount:SetText(value * step .. "%") end,
+      function(value) Apply(value * step) end)
+    more = Kit.Button(panel, left + 376, y, 30, "+", function() Apply(Window.Size() + step) end, false, 26)
+    amount = Kit.Middle(panel, left + WIDE - 12, top - ROW / 2, "RIGHT")
+    top = top - ROW
+  else
+    top = top - 8
+  end
+  if phone then
+    Kit.Line(panel, (width - WIDE) / 2, top, WIDE)
+    local row = Kit.Row(panel, 1, (width - WIDE) / 2, top, WIDE, ROW, function()
+      UH.SetHudButton(not UH.HudButton())
+      Refresh()
+    end)
+    Kit.Middle(row, 12, -(ROW / 2 - 7), "LEFT"):SetText(L("HUD_ICON"))
+    Kit.Middle(row, 12, -(ROW / 2 + 8), "LEFT", Kit.GREY, "GameFontHighlightSmall"):SetText(L("HUD_ICON_HINT"))
+    icon = Kit.Middle(row, WIDE - 12, -ROW / 2, "RIGHT")
+    top = top - ROW
+  end
   -- Without Warfront, whose own choice counts for both.
   if UH.Web.Ours() then
-    local top = -TOP - #UH.LANGUAGES * ROW - 58
-    Kit.Line(panel, (width - WIDE) / 2, top, WIDE)
-    local sync = Kit.Row(panel, 1, (width - WIDE) / 2, top, WIDE, ROW, function()
+    if not phone then Kit.Line(panel, (width - WIDE) / 2, top, WIDE) end
+    local sync = Kit.Row(panel, phone and 2 or 1, (width - WIDE) / 2, top, WIDE, ROW, function()
       UH.Web.SetAtLogin(not UH.Web.AtLogin())
       Refresh()
     end)
@@ -97,9 +148,19 @@ local function BuildThere(ui, parent)
     why:SetText(L("SYNC_LOGIN_HINT"))
     controls[5], controls[6] = sync, why
   end
+  local size
+  if Window.Sizable() and type(ui.CreateSlider) == "function" then
+    local sizes = Window.SIZES
+    size = ui.CreateSlider(parent, { text = L("WINDOW_SIZE") .. " (%)", min = sizes.least, max = sizes.most,
+      step = sizes.step, value = Window.Size(), onChange = Window.SetSize })
+    -- The bar: its name stands above it, and a button on each side in the shared window.
+    size.SetPoint("TOPLEFT", parent, "TOPLEFT", 14, sync and -232 or -176)
+    table.insert(controls, size)
+  end
   return controls, function()
     choice.SetValue(UH.ChosenLanguage())
     if sync then sync.SetValue(UH.Web.AtLogin()) end
+    if size then size.SetValue(Window.Size()) end
   end
 end
 
@@ -118,7 +179,7 @@ local function AddPage(ui)
       return chosen ~= UH.GameLanguage() and chosen or nil
     end,
     saved = UH.Preferences })
-  return grouped[ui] ~= nil and ui.RegisterSettingsTab(PAGE, L("LANGUAGE"), function(parent) return BuildThere(ui, parent) end,
+  return grouped[ui] ~= nil and ui.RegisterSettingsTab(PAGE, L("SETTINGS"),function(parent) return BuildThere(ui, parent) end,
     { parent = ID, after = ID }) ~= nil
 end
 
@@ -131,9 +192,14 @@ local function Category()
   return { id = ID, label = L("HOMEFRONT"), icon = ICON, Items = function()
     local items = { { key = PAGE, kind = "choice", style = "segments", columns = 3, reload = true,
       title = L("LANGUAGE"), desc = L("LANGUAGE_HINT"), options = options, get = UH.ChosenLanguage, set = UH.ChooseLanguage } }
+    local core = UH.Core()
+    if core and core.Mobile() then
+      table.insert(items, { key = "homefront.hud", kind = "toggle", title = L("HUD_ICON"), desc = L("HUD_ICON_HINT"),
+        get = UH.HudButton, set = UH.SetHudButton })
+    end
     if UH.Web.Ours() then
-      items[2] = { key = "homefront.sync", kind = "toggle", title = L("SYNC_LOGIN"), desc = L("SYNC_LOGIN_HINT"),
-        get = UH.Web.AtLogin, set = UH.Web.SetAtLogin }
+      table.insert(items, { key = "homefront.sync", kind = "toggle", title = L("SYNC_LOGIN"), desc = L("SYNC_LOGIN_HINT"),
+        get = UH.Web.AtLogin, set = UH.Web.SetAtLogin })
     end
     return items
   end }

@@ -72,6 +72,7 @@ UH.Kills.On(function(creature, trivial)
   if not trivial then units, last = Worth(creature) end
   Dungeon.latest = string.format("creature %d, %s, %d Supplies", creature, trivial and "grey" or "not grey", units)
   if units < 1 then return end
+  if last then UH.Refugees.Cleared() end
   local added = UH.Purse.Gain("Supplies", units)
   if added < units and not full then
     full = true

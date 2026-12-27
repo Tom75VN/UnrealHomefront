@@ -69,12 +69,20 @@ UH.Settings = {
       Wood = 7,                    -- GDD 10
       Supplies = 7,                -- GDD 8
     },
-    freeHousingPercent = 10,       -- GDD 7: places wanted above the population
+    freeHousingPercent = 20,       -- GDD 7: places wanted above the population
     materialsPerPlace = 10,        -- GDD 18
     fullHappinessDays = 7,         -- GDD 7: 0 day = 0 %, half = 50 %
     stableHappinessPercent = 50,   -- GDD 7, 18
     growthPercent = 10,            -- GDD 18: per day at 100 % happiness
     declinePercent = 5,            -- GDD 18: per day at 0 % happiness
+  },
+
+  tavern = {                       -- GDD 7, 18
+    gaugeDays = 4,                 -- of Food for the whole population
+    arrivePercent = 10,            -- of the population, at once when the party starts
+    growthTimes = 4,               -- during the party
+    partyHours = 24,
+    restHours = 48,                -- after a party, before another
   },
 
   production = {
@@ -104,6 +112,10 @@ UH.Settings = {
     boss = 20,                     -- GDD 8, 18: the optional and the rare ones too
     finish = 50,                   -- GDD 8, 18: more for the last boss
     carryLimit = 2000,             -- GDD 8, 18
+  },
+
+  products = {                     -- Tools and Materials a player carries
+    carryLimit = 1250,             -- GDD 18, temporary: a full stock of a business
   },
 
   business = {
@@ -162,6 +174,19 @@ UH.Settings = {
     perMission = 25,               -- GDD 4, 18: percent, 100 at most
     bonusPercent = 50,             -- GDD 4, 18: more output of its licences at 100 %
     keptPerHour = 971532,          -- GDD 4, 18: millionths, half of it after 24 hours
+  },
+
+  refugees = {                     -- GDD 7, 18: found by a character, then settled with a free home
+    gatherPercent = 25,            -- chance of one, for each place gathered
+    gatherUnits = 100,             -- to gather in the place before that chance
+    gatherHours = 4,               -- before the same place gives another chance
+    questPercent = 25,             -- chance of one, for each quest turned in
+    killPercent = 1,               -- chance of one, for each monster not grey in the zone of a settlement
+    perHunt = 1,                   -- for each hunting mission finished
+    perDungeon = 3,                -- for each last boss killed
+    perDay = 5,                    -- found by one character
+    carryLimit = 10,               -- with one character
+    townPerDay = 200,              -- settled in one settlement by everyone, only against false actions
   },
 
   score = {                        -- GDD 3: the two rankings
