@@ -18,6 +18,8 @@ local Trade, Security, Tavern = UH.Trade, UH.Security, UH.Tavern
 -- world.settlements[id] = { faction, opening = UTC day, zone = potentials of its zone }
 -- world.zones[id] = { Gold, Iron, Food, Wood = potential in percent, 100 in total }
 -- Both come from data/world.lua; opening is fixed at the release.
+-- world.from = moment of the opening, or nil: the actions before it, made to try the addon,
+-- and the old states, which hold nothing else until then, are never taken.
 local Ledger = {}
 UH.Ledger = Ledger
 
@@ -196,13 +198,15 @@ local function units(business)
 end
 
 -- Which of two old states of the same thing everyone keeps. A settlement: the one
--- that counted the most actions. A business: the one paid for the longest, then
--- the fullest, so that its owner never loses a payment or goods.
+-- that counted the most actions. A business: the one paid for the longest, then the
+-- one that counted the most actions, then the fullest. The fullest first would give
+-- back what its owner took to whoever had not heard of it, and so to everyone.
 local function better(a, b)
   if not b then return true end
   if a.tag then return Trade.Better(a, b, less) end
   if a.kind then
     if a.paidUntil ~= b.paidUntil then return a.paidUntil > b.paidUntil end
+    if a.count ~= b.count then return a.count > b.count end
     local own, other = units(a), units(b)
     if own ~= other then return own > other end
   end
@@ -230,6 +234,7 @@ end
 -- business, or nil when nobody can have it. An invented state that stays within
 -- these bounds cannot be told from a true one.
 function Ledger.ReadState(world, day, id, key, text)
+  if world.from and day * 86400 <= world.from then return nil end
   local parts, numbers = {}, {}
   for part in string.gmatch(text .. ",", "([^,]*),") do parts[#parts + 1] = part end
   for index = key and 4 or 1, Trade.IsTag(parts[1]) and 0 or #parts do
@@ -425,6 +430,14 @@ local function apply(state, line, hour)
   end
 end
 
+-- A denied action changes nothing, but a business counts it all the same: the old state
+-- of those who have not heard of the denial would else have counted one more, and win.
+local function refuse(state, line)
+  local kind = line.kind == "T" and line.business or line.kind == "S" and Business.MAKER[line.resource]
+  local business = kind and state.businesses[Ledger.Key(line.author, kind)]
+  if business and (line.kind == "S" or Business.State(business, line.stamp) ~= "lost") then business.count = business.count + 1 end
+end
+
 -- First hour, after this one, when a business stops working or is lost.
 local function change(state, now, limit)
   for _, business in pairs(state.businesses) do
@@ -472,13 +485,13 @@ local function compute(ledger, world, place, hour, includeHour)
   for key, deal in pairs(entry.deals) do state.deals[key] = Trade.Copy(deal) end
   local lines, last = {}, includeHour and hour or hour - 1
   for _, line in pairs(entry.lines) do
-    if line.hour <= last and not Ledger.Denied(ledger, line) then lines[#lines + 1] = line end
+    if line.hour <= last then lines[#lines + 1] = line end
   end
   table.sort(lines, before)
   local now, index = ledger.day * 24, 1
   while true do
     while lines[index] and lines[index].hour <= now do
-      apply(state, lines[index], now)
+      if Ledger.Denied(ledger, lines[index]) then refuse(state, lines[index]) else apply(state, lines[index], now) end
       index = index + 1
     end
     if now >= hour then break end
@@ -584,35 +597,56 @@ local function drop(ledger, entry, line)
   hour.hash = (hour.hash - line.hash) % PRIME
 end
 
+-- Of the lines of a character for the rankings, one that is neither the latest nor the
+-- highest says nothing more. They come every quarter of an hour: kept, those of twenty
+-- players would fill the ledger in five days (Sync.MAX_LINES).
+local function outdone(line, other)
+  return before(line, other) and other.score >= line.score
+end
+
 -- Whether a line may enter, without adding it: the seller asks before being paid.
 -- Returns true, or false and "invalid", "old", "early", "known" or "full"; and
--- the line to remove when the character has too many that day. Keeping the first
--- ones, whatever the order they came in, leaves the same lines everywhere.
+-- the lines to remove: those it outdoes in the rankings, or the last one when the
+-- character has too many that day. Keeping the first ones, whatever the order they
+-- came in, leaves the same lines everywhere.
 function Ledger.Check(ledger, world, line, now)
   if not possible(world, line) then return false, "invalid" end
   local day = Money.Day(line.stamp)
-  if day < ledger.day then return false, "old" end
+  if day < ledger.day or world.from and line.stamp < world.from then return false, "old" end
   if line.stamp > now + L.earlySeconds then return false, "early" end
   local entry = ledger.places[line.place]
   if not entry then return true end
   local text = Ledger.Text(line)
   if entry.lines[text] then return false, "known" end
+  if line.kind == "K" then
+    local own, gone = { stamp = line.stamp, score = line.score, text = text }, nil
+    for _, other in pairs(entry.lines) do
+      if other.kind == "K" and other.author == line.author then
+        if outdone(own, other) then return false, "old" end
+        if outdone(other, own) then
+          gone = gone or {}
+          gone[#gone + 1] = other.text
+        end
+      end
+    end
+    if gone then return true, nil, gone end
+  end
   if (entry.counts[counter(line)] or 0) < L.maxLines then return true end
   local last
   for _, other in pairs(entry.lines) do
     if other.author == line.author and Money.Day(other.stamp) == day and (not last or before(last, other)) then last = other end
   end
   if before(last, { stamp = line.stamp, text = text }) then return false, "full" end
-  return true, nil, last.text
+  return true, nil, { last.text }
 end
 
--- Returns true when the line is new, and the text of the one it pushed out;
+-- Returns true when the line is new, and the texts of those it pushed out, or nil;
 -- anything it pays is paid only then.
 function Ledger.Add(ledger, world, line, now)
   local accepted, reason, removed = Ledger.Check(ledger, world, line, now)
   if not accepted then return false, reason end
   local entry = place(ledger, line.place)
-  if removed then drop(ledger, entry, entry.lines[removed]) end
+  for _, text in ipairs(removed or {}) do drop(ledger, entry, entry.lines[text]) end
   line.text = Ledger.Text(line)
   line.hour, line.hash = math.floor(line.stamp / 3600), hash(line.text)
   keep(ledger, entry, line)

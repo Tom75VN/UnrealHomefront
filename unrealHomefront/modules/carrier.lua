@@ -4,7 +4,7 @@ local UH = UnrealHomefront
 -- icon over their head (ui/carrier.lua).
 --
 -- One line, "T,<map key>,<A or H>" for a transport, with ",r" for refugees or ",b" for both:
--- when it starts, in each new zone, and every REMIND_SECONDS for those who were not there.
+-- once loaded, in each new zone, and every REMIND_SECONDS for those who were not there.
 -- "T,-" when nothing is left. It changes nothing in the ledger: a false line only shows a
 -- false icon.
 local REMIND_SECONDS = 300
@@ -22,9 +22,15 @@ local told, toldAt             -- our last line; nil when nothing is carried
 local lastMap
 local failed                   -- it did not leave after all
 
+-- Whether the character has a transport with it: loaded, and neither delivered nor given up.
+function Carrier.Loaded()
+  local mission = UH.Deals.Mission()
+  return mission ~= nil and mission.loaded == true
+end
+
 local function Tell(now)
   local text
-  local transport, refugees = UH.Deals.Mission(), UH.Refugees.Count() > 0
+  local transport, refugees = Carrier.Loaded(), UH.Refugees.Count() > 0
   if transport or refugees then
     -- Unknown in a building or an instance: the last one stands.
     lastMap = UH.Core().Position() or told and lastMap

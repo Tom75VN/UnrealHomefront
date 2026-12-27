@@ -5,6 +5,9 @@ local Kit = Window.Kit
 -- Where the text of the web page is pasted (modules/web.lua), when neither Warfront nor a
 -- companion does it.
 local WIDTH, HEIGHT = 480, 178
+-- Without a companion, what it is for and its button under the others: 16, a line of 18, 8
+-- and 30.
+local MORE, GET = 72, 240
 local INNER = WIDTH - 24
 local frame, pasted
 
@@ -37,7 +40,8 @@ local function Build()
   local parent = Window.Alone()
   frame = CreateFrame("Frame", "UnrealHomefrontPaste", parent)
   frame:SetWidth(WIDTH)
-  frame:SetHeight(HEIGHT)
+  local missing = UH.Web.CompanionState() == "missing"
+  frame:SetHeight(HEIGHT + (missing and MORE or 0))
   frame:SetPoint("CENTER", parent, "CENTER", 0, 0)
   frame:SetFrameStrata("DIALOG")
   frame:EnableMouse(true)
@@ -80,6 +84,15 @@ local function Build()
   local wide = (INNER - 8) / 2
   Kit.Button(frame, 12, -132, wide, L("CANCEL"), function() frame:Hide() end, false, 34)
   frame.import = Kit.Button(frame, 20 + wide, -132, wide, L("SYNC_IMPORT"), Import, true, 34)
+  if missing then
+    local note = Kit.Middle(frame, WIDTH / 2, -191, "CENTER", Kit.IVORY)
+    note:SetText(L("COMPANION_PASTE"))
+    Kit.Fit(note, INNER)
+    frame.companion = Kit.Button(frame, (WIDTH - GET) / 2, -208, GET, L("COMPANION_GET"), function()
+      UH.Web.GetCompanion()
+      Say("COMPANION_OPENED")
+    end)
+  end
   frame:SetScript("OnHide", function()
     pasted = nil
     box:ClearFocus()

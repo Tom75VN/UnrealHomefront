@@ -10,7 +10,7 @@ local sync, savedFor, world
 -- The world as the rules read it.
 local function World()
   if world then return world end
-  world = { settlements = {}, zones = UH.World.zones }
+  world = { settlements = {}, zones = UH.World.zones, from = UH.Settings.ledger.openingTime }
   local byMap = {}
   for _, zone in pairs(world.zones) do byMap[zone.map] = zone end
   for id, town in pairs(UH.World.settlements) do
@@ -190,5 +190,5 @@ function Network.Status()
   if not current then return nil end
   return { actions = current.lines, players = current.known, correction = current.correction, back = current.back,
     waiting = #current.queue, sent = current.count.sent, received = current.count.received,
-    ignored = current.count.ignored, denied = current.denials }
+    ignored = current.count.ignored, denied = current.denials, code = current:Fingerprint() }
 end

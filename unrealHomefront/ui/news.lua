@@ -14,6 +14,7 @@ local OPENING, CLOSING = MEDIA .. "Sounds\\LeftGlueScreenPopUpShort.wav", MEDIA 
 local HEIGHT, SPLIT = 100, 400
 local SECONDS = 0.6         -- as long as the sounds
 local HANDLE_WIDTH, HANDLE_HEIGHT = 54, 20   -- under the message line, above the title of the drawer
+local GET = 220             -- the button of the companion
 local SMALL = "GameFontHighlightSmall"
 local BAR, TALL, FLOOR = 2, 14, 512   -- the chart: width of a second, height, and bytes that fill it at least
 local BLUE, YELLOW = { 0.25, 0.55, 1 }, { 1, 0.82, 0 }
@@ -100,6 +101,11 @@ local function DescribePlayers()
   Kit.Tip(L("NEWS_YELLOW"), YELLOW)
 end
 
+local function DescribeCompanion(state)
+  Kit.Tip(L("COMPANION_HINT"), Kit.WHITE)
+  if state == "missing" then Kit.Tip(L("COMPANION_RESTART"), Kit.IVORY) end
+end
+
 local function Always() return true end
 
 local chart
@@ -171,9 +177,17 @@ local function Build()
   lines.towns = Line(SPLIT, -48, "NEWS_TOWNS", "Sync")
   lines.version = Line(SPLIT, -66, "NEWS_VERSION")
   lines.version.check = Skin.Icon(panel, "Check", SPLIT + 20, -58, 16)   -- in place of the dot when up to date
+  lines.companion = Line(SPLIT, -84, "COMPANION")
+  -- In the head: no line of the panel is high enough for a button.
+  lines.companion.get = Kit.Button(panel, WIDTH - 12 - GET, -5, GET, L("COMPANION_GET"), function()
+    UH.Web.GetCompanion()
+    Window.Say(L("COMPANION_OPENED"))
+    Window.Refresh()
+  end, false, 26)
 
   Kit.Explain(Kit.Link(panel, 12, -39, SPLIT - 24, 18), Always, "NEWS", DescribeNews)
   Kit.Explain(Kit.Link(panel, 12, -75, SPLIT - 24, 18), Always, "NEWS_PLAYERS_TITLE", DescribePlayers)
+  Kit.Explain(Kit.Link(panel, SPLIT + 12, -75, WIDTH - SPLIT - 24, 18), UH.Web.CompanionState, "COMPANION_TITLE", DescribeCompanion)
 end
 
 -- Why the character does not take part, or nil when it does.
@@ -288,6 +302,12 @@ function Drawer.Refresh()
   else lines.version.Set(string.format(L("NEWS_LATEST"), UH.version), Kit.WHITE) end
   Kit.Shown(lines.version.icon, newest ~= nil)
   Kit.Shown(lines.version.check, newest == nil)
+  local companion = UH.Web.CompanionState()
+  local missing = companion == "missing"
+  color = missing and Kit.GREY or Kit.GREEN   -- optional: its absence is no alarm
+  lines.companion.Set(L(missing and "COMPANION_OFF" or "COMPANION_ON"), color, color)
+  for _, piece in ipairs({ "icon", "label", "value" }) do Kit.Shown(lines.companion[piece], companion ~= nil) end
+  Kit.Shown(lines.companion.get, missing)
 end
 
 -- Raises a window too low for the open drawer, never past the top of the screen.

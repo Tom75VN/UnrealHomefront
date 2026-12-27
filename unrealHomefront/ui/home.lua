@@ -16,7 +16,7 @@ local GAP = 8
 local TOP = 58                                           -- the line of figures of the character
 local LEFT, RIGHT, SIDE                                  -- the left column, where the right one starts, and its width
 -- The widths of the figures of the character: equal but the last one on a PC; on a phone, whose
--- letters are larger, as their words need.
+-- letters are larger, as their words need. In Russian the last two name long settlements.
 local FIGURES
 local HEAD = 36                                          -- the head of a panel
 local LINES, LINE = 4, 36                                -- the businesses, and the news seen at once
@@ -29,7 +29,8 @@ local LARGE, SMALL = "GameFontNormalLarge", "GameFontHighlightSmall"
 local function Measure()
   LEFT = math.floor(404 * Kit.WIDTH / 770)
   FIGURES = {}
-  for index, width in ipairs(Kit.Mobile() and { 146, 140, 168, 150 } or { 150, 150, 150, 150 }) do
+  local equal = UH.Language() == "ruRU" and { 134, 150, 134, 170 } or { 150, 150, 150, 150 }
+  for index, width in ipairs(Kit.Mobile() and { 146, 140, 168, 150 } or equal) do
     FIGURES[index] = math.floor(width * Kit.WIDTH / 770)
   end
   RIGHT, SIDE = LEFT + GAP, Kit.WIDTH - LEFT - GAP
@@ -249,8 +250,15 @@ local function RefreshTransport()
       return Set(figures.transport, L("LOAD") .. " " .. goods, Kit.ORANGE, (Kit.Place(mission.place)))
     end
     local minutes = math.max(0, math.ceil((mission.deadline - UH.Network.Now()) / 60))
-    return Set(figures.transport, goods .. " - " .. string.format(L("MINUTES"), minutes), minutes <= 10 and Kit.RED or Kit.GOLD,
-      string.format(L("TO_PLACE"), (Kit.Place((UH.Trade.Where(mission.to))))))
+    local to, part = Kit.Place((UH.Trade.Where(mission.to))), figures.transport
+    Set(part, goods .. " - " .. string.format(L("MINUTES"), minutes), minutes <= 10 and Kit.RED or Kit.GOLD,
+      string.format(L("TO_PLACE"), to))
+    -- A long name keeps its line to itself.
+    if (part.more:GetStringWidth() or 0) > part.room then
+      part.more:SetText(to)
+      Kit.Fit(part.more, part.room)
+    end
+    return
   end
   local count, best = 0, 0
   for _, item in ipairs(Deals.Market()) do

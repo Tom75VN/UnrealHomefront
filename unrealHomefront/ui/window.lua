@@ -1196,10 +1196,16 @@ function Kit.Span(seconds)
   return string.format(L("MINUTES"), minutes)
 end
 
--- "Party: 18h 20min" with its picture, or nil without a party. settlement: as Market.State gives it.
+-- "Banquet: 18h 20min" with its picture, or nil without a banquet. settlement: as Market.State gives it.
 function Kit.Party(settlement)
   local left = UH.Party.Left(settlement)
   return left and Skin.TextIcon(Kit.ICONS.tavern) .. " " .. string.format(L("PARTY_LEFT"), Kit.Span(left)) or nil
+end
+
+-- The name of a settlement in the player's language (data/town_names.lua), else its own.
+function Kit.Town(town)
+  local names = UH.TownNames[UH.Language()]
+  return names and names[town.name] or town.name
 end
 
 -- The place of a settlement or of a zone, in the player's language.
@@ -1208,7 +1214,7 @@ function Kit.Place(id)
   local town, zone = UH.World.settlements[id], UH.World.zones[id]
   local map = (town or zone).map
   local where = core and core.ZoneName(map, UH.Language()) or map
-  return town and town.name or where, where
+  return town and Kit.Town(town) or where, where
 end
 
 -- Where a transport goes: the settlement, after the workshop or forge there if it is one.

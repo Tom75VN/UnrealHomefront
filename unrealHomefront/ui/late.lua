@@ -60,5 +60,6 @@ function Window.Late(mission)
   Skin.Apply(frame.icon, mission.resource)
   frame.goods:SetText(string.format(L("LATE_GOODS"), Kit.Whole(mission.units) .. " " .. L(mission.resource),
     Kit.Destination(mission.to)))
+  Kit.Fit(frame.goods, SIDE - 56)   -- from 48 to 8 before the end of its line
   frame.lost.Set(L("LATE_LOST"), Kit.Whole(mission.reward), true)
 end

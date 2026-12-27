@@ -202,7 +202,8 @@ UH.Settings = {
     maxLines = 500,                -- actions of one character, per place and day
     startDays = 30,                -- longest empty life computed for a new place
     earlySeconds = 300,            -- an action further in the future is refused
-    openingDay = 20810,            -- UTC day the settlements open; to fix at the release
+    openingDay = 20814,            -- UTC day the settlements open; to fix at the release
+    openingTime = 1798394400,      -- what is older than this moment of that day counts for nothing
   },
 
   openSettlements = {              -- GDD 4: the others stay closed, on the map only

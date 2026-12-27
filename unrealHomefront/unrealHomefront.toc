@@ -6,7 +6,7 @@
 ## Notes-ruRU: Поселения, торговля, частные предприятия и Crowns.
 ## Notes-zhCN: 定居点、贸易、私营企业与 Crowns。
 ## Author: Tom
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariables: UnrealHomefrontDB
 ## OptionalDeps: unrealCore, unrealHomefront_Cloud
 
@@ -31,6 +31,7 @@ locales\manual_zhCN.lua
 data\settings.lua
 data\world.lua
 data\open.lua
+data\town_names.lua
 data\maps.lua
 data\textures.lua
 data\letters.lua

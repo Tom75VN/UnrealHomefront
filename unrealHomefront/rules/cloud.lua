@@ -116,7 +116,8 @@ end
 -- states = { [name] = text } and lines = { text, ... }, the newest first;
 -- denied = { { mark, day }, ... }, the false actions in its name (rules/sync.lua);
 -- records = { { id, n, Gold, Wood, Food, linked, claims, at, total, own }, ... },
--- those of Core.
+-- those of Core. A report also names the opening it was made after: from an earlier one, only what
+-- the character holds is read.
 function Cloud.Write(report)
   local records = { "H," .. Cloud.VERSION .. "," .. string.format("%.0f", report.day) }
   local size = #records[1]
@@ -127,6 +128,7 @@ function Cloud.Write(report)
     return true
   end
   local function number(value) return string.format("%.0f", whole(value)) end
+  put("o," .. number(UH.Settings.ledger.openingTime))
   if whole(report.crowns) ~= 0 then put("c," .. number(report.crowns)) end
   if whole(report.iron) ~= 0 then put("i," .. number(report.iron)) end
   if whole(report.supplies) ~= 0 then put("d," .. number(report.supplies)) end
@@ -189,7 +191,7 @@ function Cloud.Read(text)
   if head[1] ~= "H" or tonumber(head[2]) ~= Cloud.VERSION or #head ~= 3 then return nil end
   local report = { day = positive(head[3]), crowns = 0, iron = 0, supplies = 0, tools = 0, materials = 0, refugees = 0, reserved = {},
     goods = {}, sales = {}, score = 0, guide = 0, prices = {}, states = {}, lines = {}, records = {}, denied = {} }
-  local entries = 0
+  local entries, opening = 0, 0
   local function room()
     entries = entries + 1
     return entries <= MAX_ENTRIES
@@ -226,6 +228,7 @@ function Cloud.Read(text)
         report.records[#report.records + 1] = held
       elseif kind == "x" and parts[2] and #report.denied < MAX_DENIED then
         report.denied[#report.denied + 1] = { mark = parts[1], day = positive(parts[2]) }
+      elseif kind == "o" then opening = positive(parts[1])
       elseif kind == "s" then report.score = positive(parts[1])
       elseif kind == "u" then report.guide = positive(parts[1])
       elseif kind == "w" then report.welcomed = true
@@ -248,6 +251,10 @@ function Cloud.Read(text)
       elseif kind == "b" and parts[2] and room() then report.prices[decode(parts[1])] = positive(parts[2])
       end
     end
+  end
+  if opening < UH.Settings.ledger.openingTime then
+    report.score, report.prices, report.mission = 0, {}, nil
+    for _, sale in pairs(report.sales) do sale.paid = 0 end   -- got stays: it is part of the Crowns
   end
   return report
 end

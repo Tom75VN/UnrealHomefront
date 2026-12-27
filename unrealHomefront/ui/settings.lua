@@ -108,6 +108,14 @@ local function Build(parent)
     Kit.Middle(sync, 12, -ROW / 2, "LEFT"):SetText(L("SYNC_LOGIN"))
     state = Kit.Middle(sync, WIDE - 12, -ROW / 2, "RIGHT")
     Kit.Middle(panel, width / 2, top - ROW - 14, "CENTER", Kit.IVORY):SetText(L("SYNC_LOGIN_HINT"))
+    -- Never on a phone, whose app needs Warfront. Down to 12 from the edge: 386 + 26 + 26 = 438.
+    if not phone and UH.Web.CompanionState() == "missing" then
+      Kit.Button(panel, (width - 240) / 2, top - ROW - 26, 240, L("COMPANION_GET"), function()
+        UH.Web.GetCompanion()
+        Window.Say(L("COMPANION_OPENED"))
+        Window.Refresh()
+      end, false, 26)
+    end
   end
   return Refresh
 end
@@ -139,7 +147,7 @@ local function BuildThere(ui, parent)
   hint:SetText(L("LANGUAGE_HINT"))
   local reload = ui.CreateButton(parent, { text = L("RELOAD"), width = 220, height = 24, onClick = function() ReloadUI() end })
   reload:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -112)
-  local controls, sync = { head, choice, hint, reload }, nil
+  local controls, sync, get = { head, choice, hint, reload }, nil, nil
   if UH.Web.Ours() and type(ui.CreateCheckbox) == "function" then
     sync = ui.CreateCheckbox(parent, { text = L("SYNC_LOGIN"), value = UH.Web.AtLogin(), onChange = UH.Web.SetAtLogin })
     sync.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -160)
@@ -147,6 +155,14 @@ local function BuildThere(ui, parent)
     why:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -184)
     why:SetText(L("SYNC_LOGIN_HINT"))
     controls[5], controls[6] = sync, why
+    if UH.Web.CompanionState() == "missing" then
+      get = ui.CreateButton(parent, { text = L("COMPANION_GET"), width = 220, height = 24, onClick = function()
+        UH.Web.GetCompanion()
+        Window.Chat(L("COMPANION_OPENED"))
+      end })
+      get:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -208)
+      controls[7] = get
+    end
   end
   local size
   if Window.Sizable() and type(ui.CreateSlider) == "function" then
@@ -154,7 +170,7 @@ local function BuildThere(ui, parent)
     size = ui.CreateSlider(parent, { text = L("WINDOW_SIZE") .. " (%)", min = sizes.least, max = sizes.most,
       step = sizes.step, value = Window.Size(), onChange = Window.SetSize })
     -- The bar: its name stands above it, and a button on each side in the shared window.
-    size.SetPoint("TOPLEFT", parent, "TOPLEFT", 14, sync and -232 or -176)
+    size.SetPoint("TOPLEFT", parent, "TOPLEFT", 14, get and -272 or sync and -232 or -176)
     table.insert(controls, size)
   end
   return controls, function()

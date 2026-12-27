@@ -51,7 +51,8 @@ function UH.StatusLines()
     Line("refugees: %d with the character, %d more to find today", UH.Refugees.Count(), UH.Refugees.Left())
     Line("instance: %s; last kill there: %s", UH.Kills.Instance() or "none", UH.Dungeon.latest or "none")
     local network = UH.Network.Status()
-    Line("shared actions: %d, players heard: %d, clock %+d s%s", network.actions, network.players, network.correction,
+    -- Two players side by side read the same code when they hold the same data.
+    Line("shared data: %s, actions: %d, players heard: %d, clock %+d s%s", network.code, network.actions, network.players, network.correction,
       network.back and ", the date of this device went back" or "")
     Line("played elsewhere since the last time: %s; false actions put aside: %d", UH.Played.Status(), network.denied)
     Line("sync between devices: %s", UH.Web.Status())

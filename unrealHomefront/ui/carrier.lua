@@ -224,29 +224,38 @@ local function Drop(entry)
 end
 
 -- A child of UIParent: unrealUI hides whatever else hangs from a plate.
+local function Make(name)
+  local icon = CreateFrame("Frame", name, UIParent)
+  icon:SetFrameStrata("BACKGROUND")
+  icon:SetHeight(SIZE)
+  icon.transport = UH.Skin.Icon(icon, "Transport", 0, 0, SIZE, SIZE, "OVERLAY")
+  icon.refugees = UH.Skin.Icon(icon, "Refugees", 0, 0, SIZE, SIZE, "OVERLAY")
+  return icon
+end
+
+-- what: "transport", "refugees" or "both".
+local function Picture(icon, what)
+  if icon.what == what then return end
+  icon.what = what
+  icon:SetWidth(what == "both" and 2 * SIZE or SIZE)
+  UH.Window.Kit.Shown(icon.transport, what ~= "refugees")
+  UH.Window.Kit.Shown(icon.refugees, what ~= "transport")
+  icon.refugees:ClearAllPoints()
+  icon.refugees:SetPoint("TOPLEFT", icon, "TOPLEFT", what == "both" and SIZE or 0, 0)
+end
+
 local function Hang(entry, what)
   local icon, lift = entry.icon, entry.hidden and 0 or LIFT
   if not icon then
     icon = table.remove(free)
     if not icon then
       made = made + 1
-      icon = CreateFrame("Frame", "UnrealHomefrontCarrier" .. made, UIParent)
-      icon:SetFrameStrata("BACKGROUND")
-      icon:SetHeight(SIZE)
-      icon.transport = UH.Skin.Icon(icon, "Transport", 0, 0, SIZE, SIZE, "OVERLAY")
-      icon.refugees = UH.Skin.Icon(icon, "Refugees", 0, 0, SIZE, SIZE, "OVERLAY")
+      icon = Make("UnrealHomefrontCarrier" .. made)
     end
     entry.icon, entry.lift = icon, nil
     icon:Show()
   end
-  if icon.what ~= what then
-    icon.what = what
-    icon:SetWidth(what == "both" and 2 * SIZE or SIZE)
-    UH.Window.Kit.Shown(icon.transport, what ~= "refugees")
-    UH.Window.Kit.Shown(icon.refugees, what ~= "transport")
-    icon.refugees:ClearAllPoints()
-    icon.refugees:SetPoint("TOPLEFT", icon, "TOPLEFT", what == "both" and SIZE or 0, 0)
-  end
+  Picture(icon, what)
   if entry.lift == lift then return end
   entry.lift = lift
   icon:ClearAllPoints()
@@ -313,7 +322,25 @@ driver:SetScript("OnUpdate", function()
   end
 end)
 
+-- Our own transport and refugees -----------------------------------------------------
+
+-- No nameplate is known for the character itself: its icon stands where the gains rise
+-- (ui/float.lua), just above the middle of the screen, under every window.
+local own
+local function ShowOwn()
+  local transport, refugees = UH.Carrier.Loaded(), UH.Refugees.Count() > 0
+  local carries = (transport or refugees) and not IsInInstance()
+  if not own then
+    if not carries then return end
+    own = Make("UnrealHomefrontOwnCarrier")
+    own:SetPoint("BOTTOM", UIParent, "CENTER", 0, LIFT)
+  end
+  if carries then Picture(own, not refugees and "transport" or transport and "both" or "refugees") end
+  UH.Window.Kit.Shown(own, carries)
+end
+
 UH.EverySecond(function(now)
+  ShowOwn()
   if broken then return end
   local near, ally, enemy = UH.Carrier.Near(now)
   if near then

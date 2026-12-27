@@ -4,7 +4,7 @@
 
 Gather resources, sell them where they are missing, buy your own businesses and make the settlements of your faction grow with the other players.
 
-> Not released yet: this is a work in progress. Prices and rules can still change.
+> First release. Prices and rules can still change.
 
 ## What you can do
 
@@ -22,7 +22,7 @@ Four settlements are open for each faction. Type `/uh` in game, then touch the q
 
 The addon is made of **two folders that go together**: `unrealHomefront` and `unrealCore`. Every release contains both, so installing or updating Unreal Homefront also installs or updates unrealCore.
 
-No release is available yet. Once there is one, extract its zip into `Interface/AddOns/`, so that you have:
+Download `unrealHomefront.zip` from the [latest release](https://github.com/Tom75VN/UnrealHomefront/releases/latest) and extract it into `Interface/AddOns/`, so that you have:
 
 ```text
 Interface/AddOns/unrealHomefront/unrealHomefront.toc

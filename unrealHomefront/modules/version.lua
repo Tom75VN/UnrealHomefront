@@ -6,14 +6,16 @@ local UH = UnrealHomefront
 local Version = {}
 UH.Version = Version
 
-local KEEP_SECONDS = 30 * 86400          -- a version nobody shows again is forgotten
+local KEEP_SECONDS = 30 * 86400          -- a version or a player nobody hears again is forgotten
 local REPEAT_SECONDS = 3600              -- the warning in the chat
 local GAP = 60                           -- between two lines of one player
 local REPLY_DELAY, REPLY_SPREAD = 1, 8   -- an answer waits for those of the others:
 local REPLIES = 2                        -- two are enough, being the proof needed
 local MAX_SENDERS = 32
 
-local senders, senderCount = {}, 0       -- [player] = { version, level, at }
+-- [player] = { version, level, at }: those with a later version, kept in the save, since
+-- the two needed are seldom met in one session.
+local senders, senderCount = {}, 0
 local restored, confirmed, warnedAt = false, false, nil
 local connected, toTell, toldAt = false, false, nil
 local replyAt, repliedAt, replies = nil, nil, 0
@@ -92,7 +94,7 @@ local function Note(version, level, sender, now)
   elseif Version.Compare(version, seen.version) > 0 then
     seen.version, seen.level = version, level
   end
-  seen.at = now
+  seen.at = time()
   local best, bestLevel = Supported()
   local order = best and (not Version.newest and 1 or Version.Compare(best, Version.newest))
   local saved = UH.Updates()
@@ -103,13 +105,27 @@ local function Note(version, level, sender, now)
   if order > 0 then Warn(now) end
 end
 
+local function Usable(entry)
+  if type(entry) ~= "table" or type(entry.level) ~= "number" or type(entry.at) ~= "number" then return false end
+  local newer, age = Version.Compare(entry.version, UH.version), time() - entry.at
+  return newer and newer > 0 and age >= 0 and age <= KEEP_SECONDS
+end
+
 -- What was known before this login: forgotten once installed, or after KEEP_SECONDS.
 local function Restore()
   local saved = UH.Updates()
   if not saved then return end
   restored = true
-  local newer, age = Version.Compare(saved.version, UH.version), time() - (tonumber(saved.at) or 0)
-  if newer and newer > 0 and type(saved.level) == "number" and age >= 0 and age <= KEEP_SECONDS then
+  if type(saved.senders) ~= "table" then saved.senders = {} end
+  senders, senderCount = saved.senders, 0
+  for name, entry in pairs(senders) do
+    if type(name) == "string" and senderCount < MAX_SENDERS and Usable(entry) then
+      senderCount = senderCount + 1
+    else
+      senders[name] = nil
+    end
+  end
+  if Usable(saved) then
     Version.newest, Version.newestLevel = saved.version, saved.level
   else
     saved.version, saved.level, saved.at = nil, nil, nil

@@ -20,6 +20,9 @@ local MAP = "1:NORMAL"                      -- the only realm synced
 local MAX_LINK, MAX_LINK_PHONE = 16000, 40000   -- the longest measured whole on each
 local MAX_PASTE = 200000
 local COMPANION_KEPT = 30 * 86400   -- how long its stamp counts
+-- The installers, one name for every version: the same as Warfront's (companion_download.lua).
+local INSTALLERS = "https://github.com/Tom75VN/UnrealWarfront/releases/latest/download/"
+local WINDOWS, ANDROID = "Warfront-Companion-win-x64.msi", "UnrealWarfront-Companion-android.apk"
 local SMOOTH, GAP, FRAMES, TIMEOUT = 1, 0.5, 60, 60
 local LIVE_EVERY, RELOAD_GAP = 30, 300
 local LIVE, LIVE_WAIT = "unrealHomefront_CloudNow", 22   -- see Live
@@ -150,11 +153,28 @@ local function Warfronts() return type(Warfront) == "table" end
 -- True when the page is ours to open: the choice is then in our settings.
 function Web.Ours() return not Warfronts() and type(LaunchURL) == "function" end
 
-local function Companion()
-  local data = UnrealHomefrontCloud
-  return not Phone() and type(data) == "table" and data.schema == 1 and type(data.desktop) == "number"
+local function Stamped(data)
+  return type(data) == "table" and data.schema == 1 and type(data.desktop) == "number"
     and time() - data.desktop < COMPANION_KEPT
 end
+
+local function Companion() return not Phone() and Stamped(UnrealHomefrontCloud) end
+
+-- "installed", "missing", or nil when none can be offered here: the Android app serves
+-- Homefront only beside Warfront. An older one told Warfront alone that it is there, and
+-- updates itself. A PC and an emulator share these files: each looks at its own sign.
+function Web.CompanionState()
+  if type(LaunchURL) ~= "function" then return nil end
+  local shared = WarfrontCloud
+  if Phone() then
+    if not Warfronts() then return nil end
+    return type(shared) == "table" and shared.schema == 1 and shared.native == true and "installed" or "missing"
+  end
+  return (Companion() or Stamped(shared)) and "installed" or "missing"
+end
+
+-- Its installer, in the browser of the device.
+function Web.GetCompanion() LaunchURL(INSTALLERS .. (Phone() and ANDROID or WINDOWS)) end
 
 -- The choice is for the login only: what was played always leaves at logout.
 function Web.AtLogin()

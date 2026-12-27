@@ -423,6 +423,7 @@ local function BuildTavern(panel)
   local function Sold(x, icon, title, click)
     local block = Block(view, x, BLOCK_TOP, SALE_WIDTH, icon, title)
     block.done = Skin.Icon(block, "Check", SALE_WIDTH - 12 - 16, -12, 16)
+    Kit.Fit(block.title, SALE_WIDTH - 44 - 28 - 4)   -- up to the check
     block.what = Middle(block, 12, -44, "LEFT", Kit.IVORY)
     block.bar = StockBar(block, 12, -61, SALE_WIDTH - 24 - 70 - 8)
     block.sell = Kit.Button(block, SALE_WIDTH - 12 - 70, -56, 70, L("SELL"), click, false, 26)
@@ -664,7 +665,15 @@ local function RefreshList()
       entry.zone:SetText(zone)
       entry.Mark(here == id and "Selected" or "Normal")
       if mode == "cards" then RefreshCard(entry)
-      else Kit.Color(entry.zone, here == id and Kit.IVORY or Kit.GREY) end   -- grey is not read on the golden light
+      else
+        Kit.Color(entry.zone, here == id and Kit.IVORY or Kit.GREY)   -- grey is not read on the golden light
+        -- A name that reaches the column of the zones takes it below itself.
+        local long = (entry.name:GetStringWidth() or 0) > 104
+        entry.name:ClearAllPoints()
+        entry.name:SetPoint("LEFT", entry, "TOPLEFT", 40, long and -13 or -20)
+        entry.zone:ClearAllPoints()
+        entry.zone:SetPoint("LEFT", entry, "TOPLEFT", long and 40 or 148, long and -28 or -20)
+      end
     end
   end
   if mode == "prices" then RefreshPrices(places) end
@@ -849,6 +858,8 @@ local function RefreshTavern(settlement, here)
     Pays(stock, Sale.Unit(settlement, "Food"), Sale.Refusal(settlement, "Food"))
   end
   SetStock(stock.bar, settlement.stock.Food, UH.Price.Limit(settlement, "Food"))
+  -- A full stock asks for nothing: its check says so, and one Sell is left, that of the Tavern.
+  Kit.Shown(stock.sell, not filled)
   Kit.Enabled(stock.sell, here and UH.Market.Buys(selected, "Food"))
 
   gauge.Mark(phase == "open" and "now" or phase == "full" and "normal" or "closed")

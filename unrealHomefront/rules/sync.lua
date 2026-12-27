@@ -42,6 +42,7 @@ local OWN_DAYS = 21            -- how long the first date of our actions is kept
 local MOST_DATES = 20          -- dates remembered of one of our actions
 local MAX_MARKS = 500          -- actions denied by one player,
 local MAX_DENIED = 5000        -- and by all of them
+local MAX_EARLY = 100          -- actions waiting for our clock
 local EARLY = UH.Settings.ledger.earlySeconds
 
 local floor, concat = math.floor, table.concat
@@ -49,13 +50,14 @@ local floor, concat = math.floor, table.concat
 -- Writing ------------------------------------------------------------------------
 
 -- The channel takes printable ASCII only, and names may hold any letter: a field
--- with anything else is written whole in base 64 after "%". Two names of 48 bytes,
--- the longest, must fit in one line.
+-- with anything else is written whole in base 64 after "*", never "%": 1.12 writes the
+-- name of the target in place of "%t". Two names of 48 bytes, the longest, must fit in
+-- one line.
 local LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 local POWERS, BYTES = { 262144, 4096, 64, 1 }, { 65536, 256, 1 }
 local function letters(field)
-  if not string.find(field, "[^ -~]") and not string.find(field, "[%%|;=~]") then return nil end
-  local parts = { "%" }
+  if not string.find(field, "[^ -~]") and not string.find(field, "[%*%%|;=~]") then return nil end
+  local parts = { "*" }
   for index = 1, #field, 3 do
     local a, b, c = string.byte(field, index, index + 2)
     local value = a * 65536 + (b or 0) * 256 + (c or 0)
@@ -85,7 +87,7 @@ local function code(text)
 end
 -- nil when the text is not exactly the one code writes.
 local function decode(text)
-  local plain = string.gsub(text, "%%([^,]*)", bytes)
+  local plain = string.gsub(text, "%*([^,]*)", bytes)
   if code(plain) ~= text then return nil end
   return plain
 end
@@ -128,6 +130,7 @@ function Sync.New(world, saved, random)
     others = {}, known = 0,    -- [player] = its clock minus ours, this session
     queue = {}, heard = {}, credit = LINES_A_MINUTE, version = 0, hours = {},
     left = 0, again = 0,       -- digests still to send soon, and those sent so
+    early = {}, earlyCount = 0,    -- [text] = action dated ahead of our clock, and how many
     count = { sent = 0, received = 0, ignored = 0 },
   }, Sync)
   self.correction = type(saved.correction) == "number" and saved.correction or 0
@@ -138,7 +141,7 @@ function Sync.New(world, saved, random)
   if type(saved.own) ~= "table" then saved.own = {} end
   for text, made in pairs(saved.own) do
     if type(text) ~= "string" or type(made) ~= "table" or type(made.raw) ~= "number" or type(made.first) ~= "number"
-      or type(made.at) ~= "number" then
+      or type(made.at) ~= "number" or world.from and math.max(made.first, made.raw) < world.from then
       saved.own[text] = nil
     elseif type(made.dates) ~= "table" then
       made.dates = nil
@@ -188,7 +191,8 @@ local function add(self, line, now)
   local accepted, detail = Ledger.Add(self.ledger, self.world, line, now)
   if not accepted then return false, detail end
   self.saved.ledger.lines[line.text] = true
-  if detail then self.saved.ledger.lines[detail] = nil else self.lines = self.lines + 1 end
+  for _, text in ipairs(detail or {}) do self.saved.ledger.lines[text] = nil end
+  self.lines = self.lines + 1 - (detail and #detail or 0)
   self:Changed(line.place)
   return true
 end
@@ -350,7 +354,8 @@ end
 -- than a day may be an absence or a wrong date, and it absorbs actions for good:
 -- the ledger from before is kept until the device and two players agree on the
 -- date, and comes back if the date does. After a week it would lose what was done
--- since, and is dropped.
+-- since, and is dropped; after three when the date came from other players, who may
+-- all have lied: our own actions are kept that long (settle).
 function Sync:Follow(epoch)
   local saved, sure = self.saved, self.known >= C.minimumOthers
   -- As long as the date does not jump, what was known of it stays true.
@@ -380,7 +385,8 @@ function Sync:Follow(epoch)
   saved.clock = epoch
   local kept, ahead = saved.backup, saved.ahead
   if type(ahead) ~= "table" or type(ahead.day) ~= "number" then saved.ahead = nil end
-  if kept and (type(kept) ~= "table" or type(kept.at) == "number" and epoch - kept.at > 7 * DAY) then saved.backup = nil end
+  if type(kept) == "table" and sure and far then kept.told = true end
+  if kept and (type(kept) ~= "table" or type(kept.at) == "number" and epoch - kept.at > (kept.told and OWN_DAYS or 7) * DAY) then saved.backup = nil end
   if saved.backup and first < self.ledger.day and (first < self.ledger.day - 1 or (saved.seenAt or now) - now > DAY / 2) then
     local old = Ledger.Load(self.world, saved.backup)
     saved.backup = nil
@@ -760,14 +766,40 @@ local function digestText(digest)
   return concat(parts, ",")
 end
 
-local function answerHours(self, day, time)
+-- A short code of all we hold: the same for two players who know the same.
+function Sync:Fingerprint()
+  return self.ledger and short(Ledger.Hash(digestText(self:Digest()))) or ""
+end
+
+local function hoursText(self, day)
   local hours, parts = Ledger.Hours(self.ledger, day), { day }
   for hour = 0, 23 do parts[#parts + 1] = short(hours[hour]) end
-  self:Answer("H", concat(parts, ","), time)
+  return concat(parts, ",")
+end
+
+-- One waiting for each day: it is written again when it leaves (Tick), since an old one
+-- would ask for what came meanwhile.
+local function answerHours(self, day, time)
+  for _, entry in ipairs(self.queue) do if entry.kind == "H" and entry.day == day then return end end
+  local before = #self.queue
+  self:Answer("H", hoursText(self, day), time)
+  if #self.queue > before then self.queue[#self.queue].day = day end
 end
 
 -- The actions of an R line, as written.
 local function actions(text) return string.gmatch(text, "[^;]+") end
+
+-- The same, "~" standing for a field like that of the action before. Taking an action out
+-- never makes the line longer.
+local function squeeze(text)
+  local parts, previous = {}, {}
+  for line in actions(text) do
+    local fields, written = split(line, ","), {}
+    for index, field in ipairs(fields) do written[index] = #field > 1 and field == previous[index] and "~" or field end
+    parts[#parts + 1], previous = concat(written, ","), fields
+  end
+  return concat(parts, ";")
+end
 
 -- These actions were just told, by us or by another: nobody needs them again for a
 -- while, and they leave the answers still waiting.
@@ -788,29 +820,39 @@ local function told(self, text, time)
   end
 end
 
+local function hourOf(line)
+  return floor((tonumber((string.match(line, "^%u,[^,]*,(%d+)"))) or 0) / 3600)
+end
+
 -- The actions of these hours and those already in texts, as many as fit in each line,
--- without those just told or already waiting.
-local function answerLines(self, hours, texts, time)
-  for _, hour in ipairs(hours) do
-    for _, text in ipairs(Ledger.Texts(self.ledger, hour)) do texts[#texts + 1] = code(text) end
-  end
-  local waiting, left = {}, {}
+-- without those just told or already waiting. Hour by hour, so that an hour is whole as
+-- soon as possible: one that is not has to be told again from its start.
+-- begun: the other knows a part of these hours. One we are still telling explains itself.
+local function answerLines(self, hours, texts, time, begun)
+  local waiting, telling, left = {}, {}, {}
   for _, entry in ipairs(self.queue) do
-    if entry.kind == "R" then for line in actions(entry.text) do waiting[line] = true end end
+    if entry.kind == "R" then for line in actions(entry.text) do waiting[line], telling[hourOf(line)] = true, true end end
+  end
+  for _, hour in ipairs(hours) do
+    for _, text in ipairs(begun and telling[hour] and {} or Ledger.Texts(self.ledger, hour)) do texts[#texts + 1] = code(text) end
   end
   for _, line in ipairs(texts) do
     local at = self.heard["A" .. line]
-    if not waiting[line] and not (at and time - at < HEARD_SECONDS) then waiting[line], left[#left + 1] = true, line end
+    if not waiting[line] and not (at and time - at < HEARD_SECONDS) then
+      waiting[line], left[#left + 1] = true, { text = line, hour = hourOf(line) }
+    end
   end
-  texts = left
-  table.sort(texts)
+  table.sort(left, function(a, b)
+    if a.hour ~= b.hour then return a.hour < b.hour end
+    return Ledger.Less(a.text, b.text)
+  end)
   local text
-  for _, line in ipairs(texts) do
-    if text and #text + 1 + #line <= MAX_BYTES then
-      text = text .. ";" .. line
+  for _, line in ipairs(left) do
+    if text and #text + 1 + #line.text <= MAX_BYTES then
+      text = text .. ";" .. line.text
     else
       if text then self:Answer("R", text, time) end
-      text = line
+      text = line.text
     end
   end
   if text then self:Answer("R", text, time) end
@@ -820,6 +862,10 @@ end
 -- in foreign letters would fill the line.
 local function listed(item)
   return item.place .. "/" .. (item.key and short(Ledger.Hash(item.key)) or "")
+end
+
+local function listable(name)
+  return string.find(name, "^%w+/[0-9a-z]*$") ~= nil
 end
 
 -- Old states listed after first and up to last, "~" being after all.
@@ -869,15 +915,37 @@ end
 
 local receive = {}
 
+-- An action of another, once it is understood.
+local function enter(self, line, now)
+  local accepted, reason = add(self, line, now)
+  if accepted and line.author == self.me and not self.unread then
+    local from = since(self, now)
+    if from then judge(self, line, from) else self.unread = true end
+  end
+  return accepted, reason
+end
+
+-- Two clocks a few minutes wrong, one each way, are left as they are, but an action of
+-- the first is too early for the second. It waits here: refused, it would be asked for
+-- and told again until then.
+local function admit(self, now)
+  if self.earlyCount == 0 then return end
+  for text, line in pairs(self.early) do
+    if line.stamp <= now + EARLY or line.stamp > now + 2 * EARLY then
+      self.early[text], self.earlyCount = nil, self.earlyCount - 1
+      if self.lines < Sync.MAX_LINES then enter(self, line, now) end
+    end
+  end
+end
+
 local function learn(self, text, sender, epoch)
   local plain = decode(text)
   local line = plain and Ledger.Read(plain)
   if not line or sender and line.author ~= sender or self.lines >= Sync.MAX_LINES + (sender and MAX_LIVE or 0) then return false end
   local now = self:Clock(epoch)
-  local accepted, reason = add(self, line, now)
-  if accepted and line.author == self.me and not self.unread then
-    local from = since(self, now)
-    if from then judge(self, line, from) else self.unread = true end
+  local accepted, reason = enter(self, line, now)
+  if reason == "early" and line.stamp <= now + 2 * EARLY and not self.early[plain] and self.earlyCount < MAX_EARLY then
+    self.early[plain], self.earlyCount = line, self.earlyCount + 1
   end
   return accepted or reason ~= "invalid", accepted
 end
@@ -887,17 +955,17 @@ function receive:L(text, sender, time, epoch)
 end
 
 function receive:R(text, sender, time, epoch)
-  local fine, new, previous = true, false, {}
-  for _, part in ipairs(split(text, ";")) do
+  local fine, new, previous, whole = true, false, {}, {}
+  for index, part in ipairs(split(text, ";")) do
     local fields = split(part, ",")
-    -- "~" repeats the field of the line before: written by some older files.
-    for index, field in ipairs(fields) do
-      if field == "~" then fields[index] = previous[index] or "~" end
+    for place, field in ipairs(fields) do
+      if field == "~" then fields[place] = previous[place] or "~" end
     end
-    local understood, learned = learn(self, concat(fields, ","), nil, epoch)
+    whole[index] = concat(fields, ",")
+    local understood, learned = learn(self, whole[index], nil, epoch)
     fine, new, previous = understood and fine, learned or new, fields
   end
-  if fine then told(self, text, time) end
+  if fine then told(self, concat(whole, ";"), time) end
   if new then self:Soon(time, true) end
   return fine
 end
@@ -999,7 +1067,7 @@ function receive:H(text, sender, time)
       for _, text in ipairs(missing or {}) do texts[#texts + 1] = code(text) end
     end
   end
-  answerLines(self, known, texts, time)
+  answerLines(self, known, texts, time, true)
   if lacking and not self:Full() then
     answerHours(self, day, time)
     self:Soon(time)
@@ -1010,7 +1078,8 @@ end
 function receive:C(text, sender, time)
   local parts = split(text, ";")
   local day, first, last = whole(parts[1]), parts[2], parts[3]
-  if not day or not first or not last then return false end
+  -- Written again in our own list: what the channel refuses would hold every answer back.
+  if not day or not first or not last or first ~= "" and not listable(first) or last ~= "~" and not listable(last) then return false end
   if day ~= self.ledger.day then return true end
   local list, differs, missing = {}, {}, false
   for index = 4, #parts do
@@ -1116,6 +1185,7 @@ end
 function Sync:Tick(time, epoch, send)
   self:Follow(epoch)
   forget(self, time)
+  admit(self, self:Clock(epoch))
   reviewDenials(self, time, self:Clock(epoch))
   self.credit = math.min(LINES_A_MINUTE, self.credit + (time - (self.lastTime or time)) * LINES_A_MINUTE / 60)
   self.lastTime = time
@@ -1134,13 +1204,28 @@ function Sync:Tick(time, epoch, send)
     self.clocks = nil
   end
   if self.credit < 1 then return end
+  for index = #self.queue, 1, -1 do
+    local entry = self.queue[index]
+    if entry.day and time >= entry.at then
+      entry.text = hoursText(self, entry.day)
+      local at = self.heard["H" .. entry.text]
+      if at and time - at < HEARD_SECONDS then table.remove(self.queue, index) end
+    end
+  end
   local kind, text, taken
-  local believed = self:Believed()
+  local believed, ready = self:Believed(), self.queue[1] and {}
   for index, entry in ipairs(self.queue) do
     if time >= entry.at and (believed or entry.kind == "H") then
-      kind, text, taken = entry.kind, entry.text, index
-      break
+      ready[#ready + 1] = index
+      if entry.kind == "L" then break end
     end
+  end
+  if ready and ready[1] then
+    -- An action first, else the first answer. Several players have the same ones waiting,
+    -- and in the same order each would tell the same line at the same moment: any of them.
+    taken = ready[#ready]
+    if self.queue[taken].kind ~= "L" then taken = ready[self.known > 1 and self.random(#ready) + 1 or 1] end
+    kind, text = self.queue[taken].kind, self.queue[taken].text
   end
   -- An action first, then our digest, then the answers.
   if self.telling and kind ~= "L" then
@@ -1158,26 +1243,36 @@ function Sync:Tick(time, epoch, send)
     self.refusedAt = nil
     return
   end
-  local entry, done = taken and table.remove(self.queue, taken), nil
+  local entry, done, lost = taken and table.remove(self.queue, taken), nil, false
   if kind == "R" then
-    -- The other answers waiting fill the line.
-    for index = #self.queue, 1, -1 do
-      local other = self.queue[index]
-      if other.kind == "R" and #text + 1 + #other.text <= MAX_BYTES then
-        text = text .. ";" .. other.text
-        table.remove(self.queue, index)
+    -- The other answers waiting fill the line, first those that followed it.
+    local index = taken
+    for _ = 1, #self.queue do
+      if index > #self.queue then index = 1 end
+      local other, left = self.queue[index], nil
+      if other.kind == "R" then
+        left = {}
+        for line in actions(other.text) do
+          if not left[1] and #squeeze(text .. ";" .. line) <= MAX_BYTES then text = text .. ";" .. line else left[#left + 1] = line end
+        end
+        other.text = concat(left, ";")
       end
+      if left and not left[1] then table.remove(self.queue, index) else index = index + 1 end
+      if left and left[1] then break end
     end
     entry.text = text
   end
   if kind == "L" then
     done = function(left) if not left then table.insert(self.queue, 1, entry) end end
+  elseif kind == "D" then
+    -- It may be the only one for ten minutes.
+    done = function(left) if not left then lost, self.telling = true, true end end
   end
-  if send(kind, text, done) then
+  if send(kind, kind == "R" and squeeze(text) or text, done) then
     self.credit = self.credit - 1
     self.count.sent = self.count.sent + 1
     self.refusedAt = nil
-    if not entry then self.telling, self.toldAt = false, time end
+    if not entry then self.telling, self.toldAt = lost, time end
     -- Our own digest is not one heard: it may be lost, and is told again.
     if kind ~= "D" then self.heard[kind .. text] = time end
     if kind == "R" then told(self, text, time) end

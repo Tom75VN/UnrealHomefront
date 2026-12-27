@@ -65,6 +65,20 @@ function UH.Saved()
   return found
 end
 
+-- The settlements, the businesses and the rankings start again at the opening
+-- (rules/ledger.lua). What the character holds stays; the Crowns it had put aside come
+-- back by themselves (modules/trade.lua).
+local function Open(character)
+  local opening = UH.Settings.ledger.openingTime
+  if (tonumber(character.opened) or 0) >= opening then return end
+  character.score, character.carried, character.rank = nil, nil, nil
+  character.paid, character.owned, character.mission = nil, nil, nil
+  for _, record in pairs(type(character.trade) == "table" and character.trade or {}) do
+    if type(record) == "table" then record.paid = 0 end
+  end
+  character.opened = opening
+end
+
 -- The saved table of the character playing; nothing is shared between two.
 function UH.Character()
   local realm, now = UH.Saved(), GetTime()
@@ -72,5 +86,6 @@ function UH.Character()
   local me = realm and UH.Core().Me()
   if not me then return nil end
   character, characterAt = Child(realm.characters, me), now
+  Open(character)
   return character
 end

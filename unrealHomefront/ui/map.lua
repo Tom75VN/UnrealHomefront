@@ -137,7 +137,7 @@ end
 local function Describe(pin)
   local tooltip = Tooltip()
   tooltip:SetOwner(pin, "ANCHOR_RIGHT")
-  tooltip:SetText(Town(pin.id).name, 1, 0.82, 0)
+  tooltip:SetText(Window.Kit.Town(Town(pin.id)), 1, 0.82, 0)
   Part(tooltip, pin.id)
   tooltip:Show()
   pin.open = true

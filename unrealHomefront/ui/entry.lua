@@ -33,7 +33,7 @@ local function Subject()
   local core = UH.Core()
   if not core or not UH.Character() then return nil end
   local town = UH.Market.Here()
-  if town then return UH.World.settlements[town].name, "prices", town end
+  if town then return (Window.Kit.Place(town)), "prices", town end
   if Late() > 0 then return L("UPKEEP_LATE"), "businesses" end
   local here = UH.Owner.Here()[1]
   if here then return L(here.kind), "businesses", here end
