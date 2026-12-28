@@ -180,9 +180,12 @@ local function FillDeal(row)
   row.units = Middle(row, UNITS_END, -DEAL / 2, "RIGHT")
   row.price = Middle(row, PRICE_END - Kit.OVER, -DEAL / 2, "RIGHT")
   row.money = Middle(row, MONEY - Kit.OVER, -DEAL / 2, "RIGHT")
+  row.yours = Middle(row, LINE - 4, -DEAL / 2, "RIGHT", Kit.IVORY)
+  row.yours:SetText(L("YOURS"))
 end
 
 -- Somebody who buys, or sells: how much, at which price, and what the character makes of it.
+-- An order of its own has nothing to sell to: no button, the line opens it.
 local function WriteDeal(row, item)
   local here, now, money
   if item.type == "order" then
@@ -205,9 +208,11 @@ local function WriteDeal(row, item)
   Kit.Color(row.owner, here and Kit.GOLD or Kit.GREY)
   row.units:SetText(Whole(item.units))
   row.price:SetText(Crowns(Money(item.price)))
-  row.money:SetText(item.waits and L("WAITING") or money or "-")
+  row.money:SetText(item.waits and L("WAITING") or money or item.own and "" or "-")
   for _, text in ipairs({ row.name, row.units, row.price }) do Kit.Color(text, item.waits and Kit.GREY or Kit.WHITE) end
   Kit.Color(row.money, money and not item.waits and Kit.GREEN or Kit.GREY)
+  Kit.Shown(row.yours, item.own)
+  Kit.Shown(row.act, not item.own)
   row.Mark(item.waits and "Pending" or here and "Selected" or "Normal")
 end
 
@@ -317,12 +322,12 @@ local function BuildList(view)
   list.go = Kit.Button(list, (Kit.WIDTH - 240) / 2, y - 34, 240, L("SEE_SETTLEMENTS"), function() Window.Open("prices") end, true, 34)
 end
 
--- What the others offer, by view: the buyers and the sellers by resource, the best price
--- first and what waits last; the transports, the best paid first. And how many of each.
+-- What is offered, by view: the buyers, the character too, and the sellers by resource, the best
+-- price first and what waits last; the transports, the best paid first. And how many of each.
 local function Sorted()
   local found, count = { order = {}, offer = {}, haul = {} }, { order = 0, offer = 0, haul = 0 }
   for kind, goods in pairs(GOODS) do for _, name in ipairs(goods) do found[kind][name] = {} end end
-  for _, item in ipairs(Deals.Market()) do
+  for _, item in ipairs(Deals.Market(true)) do
     local deal, state = Deal(item)
     local into = found[item.type]
     if item.type == "haul" then
@@ -355,13 +360,15 @@ local function Sorted()
   return found, count
 end
 
--- The goods shown first: what brings the most with what is carried, else what has the most offers.
+-- The goods shown first: what brings the most with what is carried, else what has the most offers
+-- of the others, else an order of the character.
 -- Kept once there is something to choose.
 local function Advise(kind, lists)
   if wanted[kind] then return wanted[kind] end
   local first, most = GOODS[kind][1], 0
   for _, name in ipairs(GOODS[kind]) do
-    local score = #lists[name]
+    local score = 0
+    for _, item in ipairs(lists[name]) do score = score + (item.own and 0.01 or 1) end
     for _, item in ipairs(kind == "order" and lists[name] or {}) do
       local quote = Deals.QuoteDelivery(item.place, item.owner, item.business, item.slot, UH.Settings.ledger.maxUnits)
       if quote then score = math.max(score, 1e6 + quote.net) end
@@ -399,11 +406,13 @@ end
 
 local function RefreshCells(view, kind, lists)
   for name, cell in pairs(view.cells) do
-    local best = lists[name][1]
-    if best and best.waits then best = nil end
+    local best, own
+    for _, item in ipairs(lists[name]) do
+      if item.own then own = true elseif not best and not item.waits then best = item end
+    end
     cell.best:SetText(best and Crowns(Money(best.price)) or "")
     cell.below:SetText(best and L("CARRIED") .. " " .. Whole(UH.Purse.Get(name) or 0)
-      or L(kind == "order" and "NO_BUYER" or "NO_SELLER"))
+      or L(own and "YOURS" or kind == "order" and "NO_BUYER" or "NO_SELLER"))
     Kit.Enabled(cell, name ~= wanted[kind])
   end
 end

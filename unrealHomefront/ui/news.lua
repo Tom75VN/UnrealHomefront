@@ -95,20 +95,28 @@ local function DescribeNews()
   Kit.Tip(string.format(L("NEWS_RED"), 2 * News.RECENT / 60), Kit.RED)
 end
 
+local chart
+-- The mean of the last minute, in thousands of bits a second.
+local function Rate(bytes)
+  local total = 0
+  for place = 1, News.WINDOW do total = total + (bytes[place] or 0) end
+  return string.format("%.3f", total * 8 / 1000 / News.WINDOW)
+end
+
 local function DescribePlayers()
   Kit.Tip(string.format(L("NEWS_PLAYERS_HINT"), News.RECENT / 60), Kit.WHITE)
-  Kit.Tip(L("NEWS_BLUE"), { 0.4, 0.65, 1 })
-  Kit.Tip(L("NEWS_YELLOW"), YELLOW)
+  Kit.Tip(string.format(L("NEWS_BLUE"), Rate(chart.received)), { 0.4, 0.65, 1 })
+  Kit.Tip(string.format(L("NEWS_YELLOW"), Rate(chart.sent)), YELLOW)
 end
 
 local function DescribeCompanion(state)
   Kit.Tip(L("COMPANION_HINT"), Kit.WHITE)
   if state == "missing" then Kit.Tip(L("COMPANION_RESTART"), Kit.IVORY) end
+  if state == "installed" and UH.Companion.Due() then Kit.Tip(L("APP_NOTICE"), Kit.ORANGE) end
 end
 
 local function Always() return true end
 
-local chart
 local function BuildChart(x, y)
   chart = Kit.View(panel, x, y, News.WINDOW * BAR, TALL)
   chart.received, chart.sent, chart.heard, chart.told = {}, {}, {}, {}
@@ -181,7 +189,7 @@ local function Build()
   -- In the head: no line of the panel is high enough for a button.
   lines.companion.get = Kit.Button(panel, WIDTH - 12 - GET, -5, GET, L("COMPANION_GET"), function()
     UH.Web.GetCompanion()
-    Window.Say(L("COMPANION_OPENED"))
+    Window.Say(L(UH.Companion.Due() and "APP_THEN" or "COMPANION_OPENED"))
     Window.Refresh()
   end, false, 26)
 
@@ -303,11 +311,16 @@ function Drawer.Refresh()
   Kit.Shown(lines.version.icon, newest ~= nil)
   Kit.Shown(lines.version.check, newest == nil)
   local companion = UH.Web.CompanionState()
-  local missing = companion == "missing"
-  color = missing and Kit.GREY or Kit.GREEN   -- optional: its absence is no alarm
-  lines.companion.Set(L(missing and "COMPANION_OFF" or "COMPANION_ON"), color, color)
+  local missing, old = companion == "missing", companion == "installed" and UH.Companion.Due()
+  color = old and Kit.ORANGE or missing and Kit.GREY or Kit.GREEN   -- optional: its absence is no alarm
+  lines.companion.Set(L(old and "COMPANION_OLD" or missing and "COMPANION_OFF" or "COMPANION_ON"), color, color)
   for _, piece in ipairs({ "icon", "label", "value" }) do Kit.Shown(lines.companion[piece], companion ~= nil) end
-  Kit.Shown(lines.companion.get, missing)
+  local get = lines.companion.get
+  if get.old ~= old then
+    get.old = old
+    Kit.Label(get, L(old and "COMPANION_UPDATE" or "COMPANION_GET"))
+  end
+  Kit.Shown(get, missing or old)
 end
 
 -- Raises a window too low for the open drawer, never past the top of the screen.

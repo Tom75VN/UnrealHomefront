@@ -340,8 +340,6 @@ local function BuildBuyer(parent, x, y, index, click)
   row.units = Middle(row, Across(248), middle, "RIGHT")
   row.price = Middle(row, Across(340) - Kit.OVER, middle, "RIGHT")
   row.gain = Middle(row, Across(396), middle, "RIGHT", Kit.GREEN)
-  row.yours = Middle(row, BUYER_WIDTH - 4, middle, "RIGHT", Kit.IVORY)
-  row.yours:SetText(L("YOURS"))
   row.sell = Kit.Button(row, BUYER_WIDTH - 74, -(BUYER - 26) / 2, 70, L("SELL"), click, false, 26)
   return row
 end
@@ -353,7 +351,13 @@ local function BuyerRow(view, index)
     SellTo(view.rows[index].buyer)
     view.list.Reveal(top, BUYER)   -- the sale leaves less room
   end)
+  -- In its place on the player's own order: the page of that business.
+  row.view = Kit.Button(row, BUYER_WIDTH - 74, -(BUYER - 26) / 2, 70, L("VIEW"), function()
+    local buyer = view.rows[index].buyer
+    Window.Open("businesses", { place = buyer.place, kind = buyer.business })
+  end, false, 26)
   view.list.Button(row.sell, top + (BUYER - 26) / 2, 26)
+  view.list.Button(row.view, top + (BUYER - 26) / 2, 26)
   view.rows[index] = row
   return row
 end
@@ -705,14 +709,6 @@ local function RefreshBoard()
   if hunt then Kit.Enabled(board.button, hunt.kills < H.monsters) else Kit.Enabled(board.button, not reason) end
 end
 
--- 522 -> "8:42".
-local function Clock(seconds)
-  seconds = math.ceil(seconds)
-  local minutes = math.floor(seconds / 60)
-  if minutes < 60 then return string.format("%d:%02d", minutes, seconds % 60) end
-  return string.format("%d:%02d:%02d", math.floor(minutes / 60), minutes % 60, seconds % 60)
-end
-
 -- Its gauge fills once per unit, and the stock grows by that unit when it is full. Only
 -- a very large settlement counts by 10 or more: one unit would take less than 10 seconds.
 local function SetNext(bar, one)
@@ -720,7 +716,7 @@ local function SetNext(bar, one)
   while one.amount / step > 360 do step = step * 10 end
   local part = one.stock / step - math.floor(one.stock / step)
   bar.Set(part)
-  bar.text:SetText(string.format(L("BATCH"), Whole(step), Clock((1 - part) * step / one.amount * 3600)))
+  bar.text:SetText(string.format(L("BATCH"), Whole(step), Kit.Clock((1 - part) * step / one.amount * 3600)))
   bar.wait:SetText(one.wait and string.format(L("TIME_FOR_ALL"), Kit.Span(one.wait)) or "")
 end
 
@@ -758,7 +754,7 @@ local function RefreshProduction(state, here)
   if striking > 0 then
     mint.strike.Set(1 - striking / state.mintQueued)
     mint.strike.text:SetText(string.format(L("MINT_STRIKING"), Whole(striking)))
-    mint.strike.wait:SetText(string.format(L("TIME_FOR_ALL"), Clock(striking * UH.Settings.money.mintSecondsPerGold)))
+    mint.strike.wait:SetText(string.format(L("TIME_FOR_ALL"), Kit.Clock(striking * UH.Settings.money.mintSecondsPerGold)))
   end
   -- What it still buys, or that the limit of the day stops it and until when.
   local more, left = math.floor(Money.MintRemaining(state, Money.Day(now)) / rate), math.ceil((86400 - now % 86400) / 60)
@@ -793,7 +789,7 @@ local function RefreshPrivate(state, here, lists)
       row.units:SetText(Whole(buyer.units))
       row.price:SetText(Crowns(string.format("%.2f", buyer.price / 100)))
       row.gain:SetText("+" .. string.format(L("PERCENT"), buyer.gain))
-      Kit.Shown(row.yours, buyer.own)
+      Kit.Shown(row.view, buyer.own)
       Kit.Shown(row.sell, not buyer.own)
       -- In gold for the best price only, and until a sale begins.
       Kit.Main(row.sell, buyer == best and free)
@@ -813,7 +809,6 @@ local function RefreshPrivate(state, here, lists)
   own.name:SetText(L("SETTLEMENT_ITSELF"))
   own.units:SetText(Whole(math.max(0, UH.Price.Limit(state, wanted) - state.stock[wanted])))
   own.price:SetText(Crowns(string.format("%.2f", Sale.Unit(state, wanted))))
-  own.yours:Hide()
   Kit.Enabled(own.sell, here and UH.Market.Buys(selected, wanted))
   local _, why = UH.Market.Quote(selected, wanted, UH.Settings.ledger.maxUnits)
   Kit.Shown(view.hint, free)

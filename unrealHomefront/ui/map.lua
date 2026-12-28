@@ -4,8 +4,10 @@ local L, Skin, Window = UH.L, UH.Skin, UH.Window
 -- A visible Warfront Stronghold carries the settlement's tooltip lines instead of
 -- a second marker. Any other settlement has its marker and its area at its own
 -- place: a Warfront Outpost of the same name may stand well away from it.
+-- Without Warfront, the markers are on the continents and on the world too.
 -- The mines, farms and forests show what is left, with or without Warfront.
 -- The transport under way shows where to load and where to deliver, on every map.
+-- A small stall marks the places where the character owns a business.
 local Map = {}
 UH.Map = Map
 
@@ -32,6 +34,9 @@ local last
 local PROFILE = "Interface\\AddOns\\unrealHomefront\\media\\contour"
 local GREY = { 0.72, 0.72, 0.72 }    -- a place nobody owns, or both factions share
 local TINTS = { A = { 0.1, 0.42, 1 }, H = { 0.9, 0.12, 0.08 } }
+local LATER = 0.35                   -- the opacity of a settlement not open yet
+local FADED = {}                     -- [tint] = the same, that faint
+for _, tint in ipairs({ GREY, TINTS.A, TINTS.H }) do FADED[tint] = { tint[1], tint[2], tint[3], LATER } end
 local SHAPED = { sites, pins }       -- a pin with an id and a tint has a shape
 local records = {}                   -- [place] = its strips, built once a session
 local strips = {}                    -- the textures, used again for any place
@@ -50,6 +55,13 @@ local CART, ARROW, OVER = 28, 18, 9  -- OVER: how far the arrow stands out of th
 local LIFT = (ICON + CART) / 2       -- on the map of a zone, above the picture of the place
 local marks, route = {}, {}          -- route: what the marks were placed for
 
+-- The sign of an own business: on the left of the icon of its place, where neither the
+-- cart nor its arrow go. The second icon of a place of both factions has it on its right.
+local BADGE, ASIDE, RAISED = 14, 10, 4
+local badges, held = {}, { key = "", places = {} } -- places: ["EF:mine"] = true
+local AGAIN, FORGET = 0.5, 10        -- seconds between the two touches that open a page, on a phone
+local touched                        -- the sign touched once: { badge, at }
+
 -- The map file shown, or nil for a continent or the world.
 local function Shown()
   if GetCurrentMapZone() == 0 then return nil end
@@ -67,6 +79,16 @@ end
 -- Open or not yet.
 local function Town(id)
   return UH.World.settlements[id] or UH.World.later[id]
+end
+
+local function Opacity(id)
+  return UH.World.later[id] and LATER or 1
+end
+
+-- The colour of its area. other: the settlement it shares one grey area with, or nil.
+local function Tint(id, other)
+  local tint, later = other and GREY or TINTS[Town(id).faction], UH.World.later
+  return later[id] and (not other or later[other]) and FADED[tint] or tint
 end
 
 -- The settlement's own lines, in either tooltip.
@@ -115,13 +137,43 @@ local function Places()
   return map
 end
 
+-- The zone of a map (data/world.lua), or nil.
+local function Zone(map)
+  local core = UH.Core()
+  for id, zone in pairs(core and UH.World.zones or {}) do
+    if core.MapKey(zone.map) == map then return id end
+  end
+end
+
+-- What a click does there (Click, below).
+local function Hint(tooltip)
+  local core = UH.Core()
+  tooltip:AddLine(core and core.Mobile() and L("OPEN_TOUCH") or L("OPEN_CLICK"), 0.8, 0.8, 0.8)
+end
+
+-- The own licence of this kind of place in the zone of a map: any place of the kind serves it.
+local function TellLicence(tooltip, type, map)
+  local zone = Zone(map)
+  if zone and UH.MapStock.Tell(tooltip, zone, KINDS[type]) then Hint(tooltip) end
+end
+
+local function TellWorks(tooltip, id)
+  if not UH.World.settlements[id] then return end
+  local workshop, forge = UH.MapStock.Tell(tooltip, id, "workshop"), UH.MapStock.Tell(tooltip, id, "forge")
+  if workshop or forge then Hint(tooltip) end
+end
+
 -- "SETTLEMENT" is Warfront's own word for a Stronghold.
 local function Section(tooltip, area)
+  UH.MapStock.Begin(tooltip)
+  local core = UH.Core()
+  if core and KINDS[area.type] then TellLicence(tooltip, area.type, core.MapKey(area.map)) end
   if area.type ~= "SETTLEMENT" then return end
   for _, id in ipairs(Sorted()) do
     if Same(Town(id), area) then
       tooltip:AddGap(6)
       Part(tooltip, id)
+      TellWorks(tooltip, id)
     end
   end
 end
@@ -137,8 +189,10 @@ end
 local function Describe(pin)
   local tooltip = Tooltip()
   tooltip:SetOwner(pin, "ANCHOR_RIGHT")
+  UH.MapStock.Begin(tooltip)
   tooltip:SetText(Window.Kit.Town(Town(pin.id)), 1, 0.82, 0)
   Part(tooltip, pin.id)
+  TellWorks(tooltip, pin.id)
   tooltip:Show()
   pin.open = true
 end
@@ -197,39 +251,6 @@ end
 -- than the map.
 local function Shrink(zoom)
   return zoom > 1 and math.min(GROWTH.max, zoom ^ GROWTH.power) / zoom or 1
-end
-
-local function Place(map)
-  local count = 0
-  if map then
-    local core = UH.Core()
-    for _, id in ipairs(Sorted()) do
-      local town = Town(id)
-      if core.MapKey(town.map) == map and not OnStronghold(town) then
-        count = count + 1
-        local pin = Pin(count)
-        pin.id, pin.shape, pin.tint = id, town, TINTS[town.faction]
-        local left = town.faction == "A" and 0 or 0.5
-        pin.icon:SetTexCoord(left, left + 0.5, 0, 0.5)
-        pin.x, pin.y = town.x / 100, town.y / 100
-        -- Both factions may have one place of the same name: side by side, on one
-        -- grey area.
-        local beside = 0
-        for other = 1, count - 1 do
-          local near = Town(pins[other].id)
-          if math.abs(near.x - town.x) < 1 and math.abs(near.y - town.y) < 1 then
-            beside = beside + ICON
-            pins[other].tint, pin.tint = GREY, nil
-          end
-        end
-        pin.beside, pin.zoom = beside, nil
-      end
-    end
-  end
-  for index = count + 1, table.getn(pins) do
-    pins[index].id = nil
-    pins[index]:Hide()
-  end
 end
 
 local function DrawPins(left, top, right, bottom, zoom)
@@ -323,9 +344,11 @@ end
 local function Tell(pin)
   local tooltip = Tooltip()
   tooltip:SetOwner(pin, "ANCHOR_RIGHT")
+  UH.MapStock.Begin(tooltip)
   tooltip:SetText(pin.name, 1, 0.82, 0)
   if pin.text then tooltip:AddLine(L(pin.resource) .. ": " .. pin.text, 1, 1, 1) end
   if pin.mine and pin.ironText then tooltip:AddLine(L(IRON) .. ": " .. pin.ironText, 1, 1, 1) end
+  TellLicence(tooltip, pin.shape.type, shownMap)
   tooltip:Show()
   pin.open = true
 end
@@ -380,6 +403,48 @@ local function Records(shape)
   return list
 end
 
+-- Built once a session, for the map and for the minimap (ui/minimap_areas.lua).
+function Map.Records(id, shape)
+  records[id] = records[id] or Records(shape)
+  return records[id]
+end
+
+-- The places of a zone without Warfront, in the colours of the map. x, y: of the icon,
+-- 0 to 1; beside: how many icons stand before it there; no tint: no shape of its own.
+function Map.Areas(map)
+  local core, list = UH.Core(), {}
+  for _, id in ipairs(Sorted()) do
+    local town = Town(id)
+    if core.MapKey(town.map) == map then
+      local tint, beside = Tint(id), 0
+      -- One grey area for a place of both factions, as in Place.
+      for _, other in ipairs(list) do
+        if math.abs(other.shape.x - town.x) < 1 and math.abs(other.shape.y - town.y) < 1 then
+          other.tint, tint, beside = Tint(id, other.id), nil, beside + 1
+        end
+      end
+      list[#list + 1] = { id = id, shape = town, tint = tint, town = true, beside = beside, x = town.x / 100, y = town.y / 100 }
+    end
+  end
+  for id, site in pairs(core.Sites) do
+    if core.MapKey(site.map) == map then
+      local x, y = Middle(site.outline)
+      list[#list + 1] = { id = id, shape = site, tint = GREY, beside = 0, x = x, y = y }
+    end
+  end
+  return list
+end
+
+-- The picture of a place of Map.Areas. A texture keeps to settlements or to the others:
+-- Skin.Apply remembers what it drew.
+function Map.Picture(texture, area)
+  if not area.town then return Skin.Apply(texture, Window.Kit.ICONS[KINDS[area.shape.type]]) end
+  local left = area.shape.faction == "A" and 0 or 0.5
+  texture:SetTexture(SETTLEMENT_ATLAS)
+  texture:SetTexCoord(left, left + 0.5, 0, 0.5)
+  texture:SetVertexColor(1, 1, 1, Opacity(area.id))
+end
+
 local function Strip(index)
   local strip = strips[index]
   if not strip then
@@ -403,7 +468,7 @@ local function Lay(left, top, right, bottom)
           local slope = (record[6] - record[5]) / (record[3] - record[1])
           count = count + 1
           local strip = Strip(count)
-          strip:SetVertexColor(tint[1], tint[2], tint[3], 1)
+          strip:SetVertexColor(tint[1], tint[2], tint[3], tint[4] or 1)
           strip:SetTexCoord(record[5] + (x1 - record[1]) * slope, record[6] - (record[3] - x2) * slope, 0.25, 0.75)
           strip:ClearAllPoints()
           strip:SetPoint("TOPLEFT", ground, "TOPLEFT", x1 * width, -y1 * height)
@@ -422,7 +487,7 @@ local function Build()
   for _, list in ipairs(SHAPED) do
     for _, pin in ipairs(list) do
       if pin.id and pin.tint and not records[pin.id] then
-        records[pin.id] = Records(pin.shape)
+        Map.Records(pin.id, pin.shape)
         return true
       end
     end
@@ -681,11 +746,51 @@ local function Project(view, zone, x, y)
   return (ground[2] - west) / ground[4], (ground[3] - north) / ground[5]
 end
 
+-- view: as View gives it. A settlement is too small for its area on a continent and on
+-- the world, where Warfront has marks of its own.
+local function Place(view)
+  local core, count, zone = UH.Core(), 0, type(view) == "string"
+  if core and view and (zone or type(Warfront) ~= "table") then
+    for _, id in ipairs(Sorted()) do
+      local town = Town(id)
+      local x, y = Project(view, town.map, town.x, town.y)
+      if x and not OnStronghold(town) then
+        count = count + 1
+        local pin = Pin(count)
+        pin.id, pin.shape, pin.tint = id, town, zone and Tint(id) or nil
+        local left = town.faction == "A" and 0 or 0.5
+        pin.icon:SetTexCoord(left, left + 0.5, 0, 0.5)
+        pin.icon:SetVertexColor(1, 1, 1, Opacity(id))
+        pin.x, pin.y = x, y
+        -- Both factions may have one place of the same name: side by side, on one
+        -- grey area.
+        local beside = 0
+        for other = 1, count - 1 do
+          local near = Town(pins[other].id)
+          if core.MapKey(near.map) == core.MapKey(town.map)
+            and math.abs(near.x - town.x) < 1 and math.abs(near.y - town.y) < 1 then
+            beside = beside + ICON
+            if zone then pins[other].tint, pin.tint = Tint(id, pins[other].id), nil end
+          end
+        end
+        pin.beside, pin.zoom = beside, nil
+      end
+    end
+    -- The client may not answer for the world yet: asked again.
+    if view == 0 and count == 0 then shownMap = nil end
+  end
+  for index = count + 1, table.getn(pins) do
+    pins[index].id = nil
+    pins[index]:Hide()
+  end
+end
+
 local function TellRoute(mark)
   local mission, tooltip = UH.Deals.Mission(), Tooltip()
   if not mission then return end
   local minutes = math.max(0, math.ceil((mission.deadline - UH.Network.Now()) / 60))
   tooltip:SetOwner(mark, "ANCHOR_RIGHT")
+  UH.MapStock.Begin(tooltip)
   tooltip:SetText(L("TRANSPORT"), 1, 0.82, 0)
   tooltip:AddLine(string.format(L(mark.load and "LOAD_AT" or "TO_PLACE"), mark.load or Window.Kit.Destination(mission.to)), 1, 1, 1)
   tooltip:AddLine(Skin.TextIcon(mission.resource) .. " " .. Window.Kit.Whole(mission.units) .. " - "
@@ -725,9 +830,9 @@ end
 -- Any place of the kind in the zone will do: the map of the zone shows them all, the
 -- others only the nearest to the end, or they would hide each other. Once loaded, only
 -- where to deliver is left. The first mark is always the end, shown or not.
-local function PlaceRoute(map)
+local function PlaceRoute(view)
   local core, mission = UH.Core(), UH.Deals.Mission()
-  local view = core and mission and View(map) or nil
+  view = core and mission and view or nil
   local loaded = mission and mission.loaded
   if view == route.view and mission == route.mission and loaded == route.loaded and width == route.width
     and height == route.height then return end
@@ -801,28 +906,226 @@ local function DrawRoute(left, top, right, bottom, zoom)
   end
 end
 
+-- True when the character owns something new, or no more. Looked at once a second.
+local function Owned()
+  local now = GetTime()
+  if held.at and now >= held.at and now - held.at < 1 then return false end
+  held.at = now
+  local keys = {}
+  for index, own in ipairs(UH.Owner.List()) do keys[index] = own.place .. ":" .. own.kind end
+  table.sort(keys)
+  local key = table.concat(keys, " ")
+  if key == held.key then return false end
+  held.key, held.places = key, {}
+  for _, one in ipairs(keys) do held.places[one] = true end
+  return true
+end
+
+local function Works(id)
+  return held.places[id .. ":workshop"] or held.places[id .. ":forge"]
+end
+
+-- The map covers the whole screen, or most of it: it closes first. Its own button, as
+-- unrealMap and unrealQuest do.
+local function Leave()
+  local close = WorldMapFrameCloseButton
+  if close and close.Click and pcall(close.Click, close) then return end
+  HideUIPanel(WorldMapFrame)
+end
+
+local function Click(badge)
+  local core, now, target, pin = UH.Core(), GetTime(), badge.target, badge.pin
+  if not target then return end
+  if core and core.Mobile() then
+    -- No hover there: the first touch shows the tooltip. It may also count as the mouse coming in.
+    local since = touched and touched.badge == badge and now - touched.at
+    if since and since >= 0 and since < AGAIN then return end
+    if not since or since < 0 or since > FORGET then
+      touched = { badge = badge, at = now }
+      if pin and not pin.open then badge.Describe(pin) end
+      return
+    end
+  end
+  touched = nil
+  if pin and pin.open then Hide(pin) end
+  Leave()
+  Window.Open(target.page, target.what)
+end
+
+-- What takes the mouse on a sign and on the icon beside it. Its name: Warfront looks for the
+-- places under the mouse only over the map and the frames whose name begins so.
+local function Hit(index, badge)
+  local hit = CreateFrame("Button", "WarfrontMapHomefrontSign" .. index, badge)
+  hit:SetFrameLevel(badge:GetFrameLevel())
+  hit:SetWidth(BADGE / 2 + ASIDE + ICON / 2)
+  hit:SetHeight(ICON)
+  hit:RegisterForClicks("LeftButtonUp")
+  hit:SetScript("OnEnter", function() if badge.pin then badge.Describe(badge.pin) end end)
+  hit:SetScript("OnLeave", function() if badge.pin then Hide(badge.pin) end end)
+  hit:SetScript("OnClick", function() UH.Run("map click", Click, badge) end)
+  return hit
+end
+
+local function Badge(index)
+  local badge = badges[index]
+  if badge then return badge end
+  badge = CreateFrame("Frame", nil, holder)
+  badge:SetWidth(BADGE)
+  badge:SetHeight(BADGE)
+  badge:SetFrameLevel(holder:GetFrameLevel() + 3) -- above the places, under the transport
+  badge:EnableMouse(false)
+  badge.sign = badge:CreateTexture(nil, "ARTWORK")
+  badge.sign:SetAllPoints(badge)
+  Skin.Apply(badge.sign, "Businesses")
+  badge.hit = Hit(index, badge)
+  badges[index] = badge
+  return badge
+end
+
+-- map: as Shown gives it, nil on a continent, where only settlements have an icon.
+local function PlaceBadges(map)
+  local count = 0
+  -- page, what: opened by a click. pin, Describe: our own icon and its tooltip; area: a place
+  -- whose icon is Warfront's, which has its own.
+  local function Add(x, y, beside, page, what, pin, Describe, area)
+    if not x or not y then return end
+    count = count + 1
+    local badge = Badge(count)
+    badge.x, badge.y, badge.area, badge.zoom = x, y, area, nil
+    badge.aside = beside > 0 and beside + ASIDE or -ASIDE
+    badge.target, badge.pin, badge.Describe = { page = page, what = what }, pin, Describe
+    local side = beside > 0 and "RIGHT" or "LEFT"
+    badge.hit:ClearAllPoints()
+    badge.hit:SetPoint(side, badge, side, 0, -RAISED)
+  end
+  if next(held.places) then
+    for _, pin in ipairs(pins) do
+      if pin.id and Works(pin.id) then Add(pin.x, pin.y, pin.beside, "prices", pin.id, pin, Describe) end
+    end
+    local core, zone = UH.Core(), map and Zone(map)
+    local function Licence(type)
+      local kind = KINDS[type]
+      return zone and kind and held.places[zone .. ":" .. kind] and { place = zone, kind = kind }
+    end
+    for _, pin in ipairs(sites) do
+      local own = pin.id and Licence(pin.shape.type)
+      if own then Add(pin.x, pin.y, 0, "businesses", own, pin, Tell) end
+    end
+    for id, area in pairs(core and map and places and places.IconPosition and places.areas or {}) do
+      if area.enabled and core.MapKey(area.map) == map then
+        local page, own = "businesses", Licence(area.type)
+        for place in pairs(area.type == "SETTLEMENT" and UH.World.settlements or {}) do
+          if Works(place) and Same(Town(place), area) then page, own = "prices", place end
+        end
+        if own then
+          local x, y = places.IconPosition(area)
+          Add(x, y, 0, page, own, nil, nil, id)
+        end
+      end
+    end
+  end
+  for index = count + 1, table.getn(badges) do
+    badges[index].x = nil
+    badges[index]:Hide()
+  end
+end
+
+local function DrawBadges(left, top, right, bottom, zoom)
+  for _, badge in ipairs(badges) do
+    local shown = badge.x and badge.x >= left and badge.x <= right and badge.y >= top and badge.y <= bottom
+    if shown and badge.area then
+      local entry = places and places.groups and places.groups[badge.area]
+      shown = entry and entry.active and entry.iconShown
+    end
+    if shown then
+      badge:Show()   -- before it is placed, as in DrawPins
+      if badge.zoom ~= zoom then
+        local scale = Shrink(zoom)
+        badge.zoom = zoom
+        badge:SetScale(scale)
+        badge:ClearAllPoints()
+        badge:SetPoint("CENTER", holder, "TOPLEFT", badge.x * width / scale + badge.aside, -badge.y * height / scale + RAISED)
+      end
+    else
+      badge:Hide()
+    end
+  end
+end
+
+-- What Homefront draws on this map, as one switch in the menu the other Unreal addons
+-- have there: Layers of unrealMap or unrealUI on a phone, Filters of unrealQuest on PC.
+-- Each takes the same description, once its menu stands.
+local joined = false
+
+local function Hidden()
+  local preferences = UH.Preferences()
+  -- Without a menu to bring it back, it is always shown.
+  return joined and preferences ~= nil and preferences.mapHidden == true
+end
+
+local LAYER = {
+  label = function() return L("MAP_LAYER") end,
+  category = "Homefront",
+  categoryIcon = "Interface\\AddOns\\unrealHomefront\\media\\logo",
+  get = function() return not Hidden() end,
+  set = function(shown)
+    UH.Run("map layer", function()
+      local preferences = UH.Preferences()
+      if not preferences then return end
+      preferences.mapHidden = not shown or nil
+      last = nil -- drawn again at the next frame
+    end)
+  end,
+}
+
+local function Join()
+  if joined then return end
+  local map, port, quest = unrealMap, UnrealUIMobile, UnrealQuest
+  local window = type(map) == "table" and map.MapWindow or type(port) == "table" and port.mapWindow
+  if type(window) == "table" and window.MobileHost and window.MobileAddLayer then
+    local ok, host = pcall(window.MobileHost)
+    if ok and host then
+      local called, added = pcall(window.MobileAddLayer, LAYER)
+      joined = called and added and true or false
+      return
+    end
+  end
+  if type(quest) ~= "table" or not quest.GetModule then return end
+  local ok, menu = pcall(quest.GetModule, quest, "MapFilterMenu")
+  if not ok or type(menu) ~= "table" or not menu.AddLayer then return end
+  local called, added = pcall(menu.AddLayer, menu, LAYER)
+  joined = called and added and true or false
+end
+
 local function Update()
+  Join()
   local canvas = holder:GetParent()
-  local map = Shown()
+  local hidden = Hidden()
+  local map = not hidden and Shown() or nil
+  local view = not hidden and View(map) or nil
   local wide, high = canvas:GetWidth(), canvas:GetHeight()
   local warfront = Places()
   -- Warfront counts the changes of its places: a new campaign may take some out.
   local count = warfront and warfront.revision
-  if map ~= shownMap or wide ~= width or high ~= height or warfront ~= places or count ~= revision then
-    shownMap, width, height, places, revision = map, wide, high, warfront, count
+  local changed = Owned()
+  if view ~= shownMap or wide ~= width or high ~= height or warfront ~= places or count ~= revision then
+    shownMap, width, height, places, revision = view, wide, high, warfront, count
     for _, pin in ipairs(pins) do if pin.open then Hide(pin) end end
     for _, pin in ipairs(sites) do if pin.open then Hide(pin) end end
-    Place(map)
+    Place(view)
     PlaceSites(map)
     PlaceNature(map)
+    changed = true
   end
-  PlaceRoute(map)
+  if changed then PlaceBadges(map) end
+  PlaceRoute(view)
   local left, top, right, bottom, zoom = Visible()
   DrawPins(left, top, right, bottom, zoom)
   DrawSites(left, top, right, bottom, zoom)
+  DrawBadges(left, top, right, bottom, zoom)
   DrawRoute(left, top, right, bottom, zoom)
   Shapes(left, top, right, bottom)
-  Mines(places)
+  Mines(not hidden and places or nil)
   OwnNature()
 end
 

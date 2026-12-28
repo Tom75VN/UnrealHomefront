@@ -4,24 +4,29 @@ local Kit = Window.Kit
 local Middle = Kit.Middle
 
 -- The players online with the addon, of both factions, as Warfront's page: three names in a line,
--- each with the emblem of its faction once it is known. A button at the top of the window opens it.
-local COLUMNS, ROW = 3, 32
-local TOP, ROOM = -36, nil   -- under the head; ROOM: to 8 above the bottom
+-- each framed on its own, with the emblem of its faction once it is known. A button at the top of
+-- the window opens it.
+local COLUMNS, CELL, GAP = 3, 32, 8
+local ROW = CELL + GAP
+local TOP, ROOM = -44, nil   -- 8 under the head; ROOM: to 8 above the bottom
 
 local page
 local players, opened = {}, true   -- opened: back to the first line
 
 local function MakeRow(index)
   local width = page.scroll.body:GetWidth()
-  local row = Kit.View(page.scroll.body, 0, -(index - 1) * ROW, width, ROW)
-  Kit.Stripe(row, index, 0, 0, width, ROW)
+  local row = Kit.View(page.scroll.body, 0, -(index - 1) * ROW, width, CELL)
   row.cells = {}
-  local wide = math.floor(width / COLUMNS)
+  local wide = math.floor((width - (COLUMNS - 1) * GAP) / COLUMNS)
   for column = 1, COLUMNS do
-    local cell = Kit.View(row, (column - 1) * wide, 0, wide, ROW)
-    cell.Tint = Kit.Tint(cell, wide, ROW)
-    cell.shield = Skin.Icon(cell, nil, 6, -(ROW - 24) / 2, 20, 24)
-    cell.name = Middle(cell, 40, -ROW / 2, "LEFT")
+    local cell = Kit.View(row, (column - 1) * (wide + GAP), 0, wide, CELL)
+    Skin.Box(cell, "RowNormal", Skin.CARD)
+    -- The light stays 4 inside the frame, clear of its cut corners. The shield and the name
+    -- belong to the same view as the light, which would otherwise be drawn over them.
+    local inside = Kit.View(cell, 4, -3, wide - 8, CELL - 7)
+    cell.Tint = Kit.Tint(inside, wide - 8, CELL - 7)
+    cell.shield = Skin.Icon(inside, nil, 4, 3 - (CELL - 24) / 2, 20, 24)
+    cell.name = Middle(inside, 36, 3 - CELL / 2, "LEFT")
     row.cells[column] = cell
   end
   page.rows[index] = row
@@ -74,7 +79,7 @@ local function Refresh()
   for index, row in pairs(page.rows) do if index > Rows() then row:Hide() end end
   page.count:SetText(players[1] and string.format(L("PLAYERS_COUNT"), #players) or "")
   page.empty:SetText(players[2] and "" or L(known and "ONLINE_ALONE" or "LOADING"))
-  page.scroll.Set(Rows() * ROW, ROOM)
+  page.scroll.Set(math.max(0, Rows() * ROW - GAP), ROOM)
   if opened then
     page.scroll.Top()
     opened = false

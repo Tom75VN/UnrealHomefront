@@ -244,7 +244,10 @@ local function Join()
   if Web.joined or not sync or type(sync.Join) ~= "function" then return end
   Web.joined = sync:Join({ Link = function(room, reason, secret)
     local part = Part(room, reason, secret)
-    if part and reason == "login" and Phone() then readAt = GetTime() + LIVE_WAIT end
+    if part and reason == "login" and Phone() then
+      readAt = GetTime() + LIVE_WAIT
+      UH.Companion.Wait(GetTime())
+    end
     return part
   end, Paste = function(text)
     local rest, taken = Web.Paste(text)

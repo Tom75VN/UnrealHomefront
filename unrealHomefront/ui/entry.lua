@@ -8,16 +8,19 @@ local L, Skin, Window = UH.L, UH.Skin, UH.Window
 local button
 
 -- Under the window of what is gathered, or Warfront's capture panel, while one is
--- shown: their height changes, and on a phone they start lower.
+-- shown: their height changes, and on a phone they start lower. Else at the top of the screen,
+-- as high as the picture of that panel: unrealUI has its experience bar above on a phone.
+local TOP, GAP = 24, 8
 local under = false   -- the panel, nil for the top of the screen, false before the first time
-local function Place(panel)
+local from            -- how far under the top of the screen, nil under a panel
+local function Place(panel, top)
   button:ClearAllPoints()
   if panel then
-    button:SetPoint("TOP", panel, "BOTTOM", 0, -8)
+    button:SetPoint("TOP", panel, "BOTTOM", 0, -GAP)
   else
-    button:SetPoint("TOP", UIParent, "TOP", 0, -140)
+    button:SetPoint("TOP", UIParent, "TOP", 0, -top)
   end
-  under = panel
+  under, from = panel, top
 end
 
 local function Late()
@@ -299,10 +302,12 @@ local function Show()
       -- A long text stretches the middle only: the two ends keep their shape.
       button:SetWidth(math.max(button.least, math.ceil(button.label:GetStringWidth() or 0) + 24))
     end
-    local move = shown and (above ~= under or not button:IsShown())
+    local top = nil
+    if shown and not above then top = UH.HeldBar.Clear(TOP, button:GetWidth(), button:GetHeight(), GAP) end
+    local move = shown and (above ~= under or top ~= from or not button:IsShown())
     Window.Kit.Shown(button, shown)
     -- After it is shown: SetPoint on a hidden frame does not always take on this client.
-    if move then Place(above) end
+    if move then Place(above, top) end
   end
 end
 

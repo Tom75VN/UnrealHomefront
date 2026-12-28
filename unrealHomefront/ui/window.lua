@@ -18,6 +18,7 @@ local INNER = BOARD - 2 * MARGIN
 local GABLE_OVERHANG = 52   -- above the board, like the roofs of its corners
 local STEPS = { -100, -10, 10, 100 }
 local HELD = { "Crowns", "Gold", "Iron", "Wood", "Food", "Supplies" }
+Window.HELD = HELD
 local GOLD, WHITE, GREY = { 1, 0.82, 0 }, { 1, 1, 1 }, { 0.6, 0.6, 0.6 }
 local RED, GREEN, ORANGE = { 1, 0.35, 0.3 }, { 0.3, 1, 0.3 }, { 1, 0.65, 0.2 }
 
@@ -1187,6 +1188,14 @@ function Kit.Dropdown(view, parent, x, y, width, List, Describe, choose)
   return drop
 end
 
+-- A countdown: 522 -> "8:42".
+function Kit.Clock(seconds)
+  seconds = math.ceil(seconds)
+  local minutes = math.floor(seconds / 60)
+  if minutes < 60 then return string.format("%d:%02d", minutes, seconds % 60) end
+  return string.format("%d:%02d:%02d", math.floor(minutes / 60), minutes % 60, seconds % 60)
+end
+
 -- A time, in its two largest units: "1d 10h", "3h 05min" or "12 min".
 function Kit.Span(seconds)
   local minutes = math.ceil(seconds / 60)
@@ -1762,7 +1771,7 @@ function Window.Refresh()
   end
   frame.refugees:SetText(Window.Refugees() or "")
   Window.Drawer.Refresh()
-  frame.message:SetText(Window.note or not UH.Connected() and UH.L("GATHER_channel") or UH.Version.Notice() or "")
+  frame.message:SetText(Window.note or not UH.Connected() and UH.L("GATHER_channel") or UH.Version.Notice() or UH.Companion.Notice() or "")
   -- A long message takes the whole line.
   local taken = (frame.message:GetStringWidth() or 0) + 2 * (frame.version:GetStringWidth() or 0) + 20
   Kit.Shown(frame.version, frame.mobile or taken <= INNER)

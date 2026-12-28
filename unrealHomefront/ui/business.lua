@@ -352,6 +352,12 @@ local function BuildStocks(count, high, recipe)
     local top = (count - 1) * high
     Kit.Line(view, 12, -top, DETAIL - 24)
     view.recipe = BuildRecipe(view, -top - (band - 24) / 2)
+    -- What it is making and when it is ready, in the place of why it stops.
+    view.next = Kit.Gauge(view, TEXT, -tall - 4, RIGHT - TEXT)
+    view.next.Set(nil, "BarWork")
+    view.next.gauge.loops = true
+    view.next.icon = Skin.Icon(view.next, nil, LEFT + 12 - 8 - TEXT, 0, 16)
+    view.next.text = Middle(view.next, (RIGHT - TEXT) / 2, -8, "CENTER", nil, "GameFontHighlightSmall")
   end
   view.why = Middle(view, TEXT, -tall - 12, "LEFT", Kit.ORANGE)
   view.go = Middle(view, TEXT, -tall - 30, "LEFT", Kit.IVORY)
@@ -529,6 +535,14 @@ local function RefreshOwned(own)
       for _, resource in ipairs(list) do short[resource] = true end
     end
     view.recipe.Set(own.kind, short)
+    local working = status == "active" and not choosing
+    Kit.Shown(view.next, working)
+    if working then
+      local coming = UH.Owner.Next(own)
+      Skin.Apply(view.next.icon, Business.PRODUCT[own.kind])
+      view.next.Set(coming.share)
+      view.next.text:SetText(string.format(L("BATCH"), Whole(coming.units), Kit.Clock(coming.left)))
+    end
   end
   view.why:SetText(why or "")
   Kit.Fit(view.why, RIGHT - TEXT)

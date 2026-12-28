@@ -449,15 +449,23 @@ local function change(state, now, limit)
   return limit
 end
 
+-- How many businesses of each type and faction there are.
+local function sharing(businesses)
+  local owners = {}
+  for _, business in pairs(businesses) do
+    local group = business.kind .. business.faction
+    owners[group] = (owners[group] or 0) + 1
+  end
+  return owners
+end
+
 -- From one hour to another, with nothing new in between. A licence counts in the
 -- sharing of its zone until it is lost, even late; only a paid workshop or
 -- forge stops the public one.
 local function advance(state, zone, now, hour)
-  local active, owners = {}, {}
+  local active, owners = {}, sharing(state.businesses)
   for _, business in pairs(state.businesses) do
     if now * 3600 < business.paidUntil then active[business.kind] = true end
-    local group = business.kind .. business.faction
-    owners[group] = (owners[group] or 0) + 1
   end
   if state.settlement then state.settlement = Settlement.Advance(state.settlement, hour, active) end
   local security = {}
@@ -506,6 +514,20 @@ end
 -- businesses, deals }. It is a copy, to look at; only Add, Move and Merge change a ledger.
 function Ledger.State(ledger, world, place, hour)
   return compute(ledger, world, place, hour, true)
+end
+
+-- The businesses of a state of Ledger.State when a share of its hour is gone. To look at only:
+-- each player works it out alone, and nothing of it is saved or sent.
+function Ledger.During(state, businesses, world, place, share)
+  local owners, security, during = sharing(businesses), {}, {}
+  for _, deal in pairs(state.deals) do
+    if deal.type == "guard" then security[deal.author] = deal.level end
+  end
+  for key, business in pairs(businesses) do
+    local group = business.kind .. business.faction
+    during[key] = Business.During(business, share, world.zones[place], owners[group], security[business.faction])
+  end
+  return during
 end
 
 -- Crowns made and destroyed since the old state, in all these places (GDD 9):

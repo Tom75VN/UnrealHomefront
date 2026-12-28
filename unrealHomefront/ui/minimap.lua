@@ -33,6 +33,7 @@ local function Square()
   end
   return false
 end
+UH.SquareMinimap = Square
 
 local function Reach(size)
   return type(size) == "number" and size > 0 and size / 2 + RIM or REACH

@@ -5,7 +5,8 @@ local Copy, Security = UH.Settlement.Copy, UH.Security
 
 -- A licence (mine, farm, forest) belongs to a zone; a workshop or a forge
 -- belongs to a settlement. business.place is the id of that zone or settlement.
--- business.hour is the last computed hour, business.paidUntil an epoch.
+-- business.hour is the last computed hour, business.paidUntil an epoch. business.since, its
+-- purchase, is only for Business.During: an old state does not keep it.
 -- owners is the number of licences of the same type and faction in the zone.
 local Business = {}
 UH.Business = Business
@@ -55,7 +56,7 @@ function Business.CanBuy(owned, kind, place, sameFaction)
 end
 
 function Business.New(kind, place, now)
-  local business = { kind = kind, place = place, hour = math.floor(now / 3600), paidUntil = now + WEEK, stock = {} }
+  local business = { kind = kind, place = place, hour = math.floor(now / 3600), since = now, paidUntil = now + WEEK, stock = {} }
   if Business.IsLicence(kind) then
     for resource in pairs(S.business.licence.perDay[kind]) do business.stock[resource] = 0 end
   else
@@ -143,20 +144,21 @@ function Business.QuoteDeposit(business, settlement, resource, quantity, carry)
   return fits, tax, newCarry
 end
 
-local function extract(business, zone, owners, security)
+-- share: the part of an hour worked, 1 for the hours that every player counts.
+local function extract(business, zone, owners, security, share)
   local stock = business.stock
   for resource, amount in pairs(Business.DailyOutput(business.kind, zone, owners, security)) do
     local limit = Business.Limit(business.kind, resource, zone)
     if stock[resource] < limit then
-      stock[resource] = math.min(Round.StepDown(limit), stock[resource] + Round.StepDown(amount / 24))
+      stock[resource] = math.min(Round.StepDown(limit), stock[resource] + Round.StepDown(amount / 24 * share))
     end
   end
 end
 
-local function transform(business)
+local function transform(business, share)
   local P, product = S.production, PRODUCT[business.kind]
   local room = Business.Limit(business.kind, product) - business.stock[product]
-  UH.Craft(business.stock, product, P.privateOutput, room, P.privateMaxPerDay / P.privateOutput / 24)
+  UH.Craft(business.stock, product, P.privateOutput, room, P.privateMaxPerDay / P.privateOutput / 24 * share)
 end
 
 -- Returns the business as it is at the given hour; the one received is not
@@ -169,12 +171,40 @@ function Business.Advance(business, hour, zone, owners, security)
   while result.hour < hour do
     if result.hour * 3600 < result.paidUntil then
       if Business.IsLicence(result.kind) then
-        extract(result, zone, owners, security)
+        extract(result, zone, owners, security, 1)
       else
-        transform(result)
+        transform(result, 1)
       end
     end
     result.hour, security = result.hour + 1, Security.Fade(security)
   end
+  return result
+end
+
+-- Units a workshop or a forge makes per hour at this moment, while it has what it needs: more
+-- with Supplies, and in the hour of its purchase, when it catches up (Business.During).
+function Business.Pace(business)
+  local P = S.production
+  local start = math.max(0, (business.since or 0) / 3600 - business.hour)
+  local pace = P.privateMaxPerDay / 24 * (business.stock.Supplies > 0 and 1 + P.supplyBonusPercent / 100 or 1)
+  return start < 1 and pace / (1 - start) or pace
+end
+
+-- The business during its hour, share of which is gone: a copy for its owner and its buyers,
+-- never for the ledger, where only whole hours count. It never holds more than the end of
+-- the hour will give; what was taken of it meanwhile leaves the ledger short until then.
+-- Bought during that hour, it starts empty and catches up by its end.
+function Business.During(business, share, zone, owners, security)
+  local result = Copy(business)
+  local start = math.max(0, result.since / 3600 - result.hour)
+  share = start < 1 and math.max(0, share - start) / (1 - start) or 0
+  if result.hour * 3600 < result.paidUntil then
+    if Business.IsLicence(result.kind) then
+      extract(result, zone, owners, security or 0, share)
+    else
+      transform(result, share)
+    end
+  end
+  for resource, amount in pairs(result.stock) do result.stock[resource] = math.max(0, amount) end
   return result
 end

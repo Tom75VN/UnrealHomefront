@@ -70,7 +70,8 @@ end
 
 -- { settlement, businesses } of a place now, to look at only: the same table is
 -- given until the next hour or the next action there, because a whole week is
--- computed again. nil while loading.
+-- computed again. Its businesses alone follow the minutes, from what is known here: no
+-- message, no save, and only for a place that is looked at. nil while loading.
 local states, owned = {}, {}
 function Network.State(place)
   local current = Current()
@@ -80,7 +81,16 @@ function Network.State(place)
   if not entry or entry.sync ~= current or entry.version ~= version or entry.hour ~= hour then
     entry = { sync = current, version = version, hour = hour,
       state = UH.Ledger.State(current.ledger, World(), place, hour) }
+    entry.whole, entry.minute = entry.state.businesses, 0
     states[place] = entry
+  end
+  if next(entry.whole) then
+    -- The hour may be a little ahead of the clock (Sync:Hour).
+    local minute = math.max(0, math.min(59, math.floor((current:Clock(time()) - hour * 3600) / 60)))
+    if minute ~= entry.minute then
+      entry.minute = minute
+      entry.state.businesses = UH.Ledger.During(entry.state, entry.whole, World(), place, minute / 60)
+    end
   end
   return entry.state
 end

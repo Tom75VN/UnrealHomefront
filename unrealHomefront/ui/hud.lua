@@ -19,8 +19,14 @@ local GRACE = 0.35    -- a click this soon after a move starts or moves is not a
 local TOUCH_GAP = 0.2 -- a cursor move after this pause is a new touch
 local MAX_JUMP = 120  -- and so is a longer jump
 
+-- Hold.Movable(frame) gives this move to another frame outside the window (ui/held.lua). The
+-- frame has Put(x, y), its new middle in the units of the screen, Save(x, y), the same as shares
+-- of the screen, Glow(alpha), and Tap() when a tap does something.
+local Hold = {}
+UH.Hold = Hold
+
 local button, catcher
-local press, move          -- the finger held still; the move under way
+local press, move          -- the finger held still; the move under way, each with its frame
 local ignoreUntil = 0
 local placedX, placedY
 local settling = 5         -- the first seconds: a place set during login does not always hold
@@ -45,6 +51,7 @@ local function Screen()
   if width <= 0 or height <= 0 then return nil end
   return width, height
 end
+Hold.Screen = Screen
 
 local function Cursor()
   local x, y = GetCursorPosition()
@@ -64,15 +71,31 @@ local function QuickMenu()
   return x * ratio, y * ratio, width * ratio
 end
 
+-- The client hides its HUD for a cinematic or the map of a phone: ours goes with it.
+function Hold.Hidden()
+  local menu = getglobal(QUICK_MENU)
+  return Window.Kit.Mobile() and menu ~= nil and not menu:IsVisible()
+end
+
+-- unrealUI, once its profile is read and when it has all these functions.
+function Hold.Host(calls)
+  local ui = UnrealUI
+  if type(ui) ~= "table" or type(ui.db) ~= "table" then return nil end
+  for _, name in ipairs(calls) do if type(ui[name]) ~= "function" then return nil end end
+  return ui
+end
+
 local function Clamp(value, low, high)
   if high < low then return (low + high) / 2 end
   return math.max(low, math.min(high, value))
 end
+Hold.Clamp = Clamp
 
--- A centre that keeps the whole button on the screen.
-local function Keep(x, y, width, height)
-  local half = button:GetWidth() / 2
-  return Clamp(x, half, width - half), Clamp(y, half, height - half)
+-- A centre that keeps the whole frame on the screen.
+local function Keep(frame, x, y, width, height)
+  local ratio = ScaleOf(frame) / ScaleOf(UIParent)
+  local wide, high = frame:GetWidth() * ratio / 2, frame:GetHeight() * ratio / 2
+  return Clamp(x, wide, width - wide), Clamp(y, high, height - high)
 end
 
 local function SetCentre(x, y)
@@ -97,30 +120,37 @@ local function Place()
   local width, height = Screen()
   if not width then return end
   local x, y = Spot(width, height)
-  x, y = Keep(x, y, width, height)
+  x, y = Keep(button, x, y, width, height)
   if x ~= placedX or y ~= placedY then SetCentre(x, y) end
 end
 
+function Hold.Share(value, whole) return math.floor(value / whole * 10000 + 0.5) / 10000 end
+
 -- Written during the move: what is written at logout is lost on a /reload.
 local function Save()
-  local preferences, width, height = UH.Preferences(), Screen()
-  if not preferences or not width then return end
-  preferences.hudX = math.floor(move.x / width * 10000 + 0.5) / 10000
-  preferences.hudY = math.floor(move.y / height * 10000 + 0.5) / 10000
+  local width, height = Screen()
+  if width then move.frame.Save(Hold.Share(move.x, width), Hold.Share(move.y, height)) end
 end
 
 local function EndMove()
+  local held = move or press
   press = nil
-  if button then
-    button:SetScript("OnUpdate", nil)
-    button.logo:SetVertexColor(1, 1, 1, 1)
-  end
+  if not held then return end
+  held.frame:SetScript("OnUpdate", nil)
+  held.frame.Glow(1)
   if not move then return end
   Save()
   move = nil
   ignoreUntil = GetTime() + GRACE
   catcher:Hide()
 end
+
+-- For a frame that is hidden: its own move only.
+function Hold.End(frame)
+  local held = move or press
+  if held and held.frame == frame then EndMove() end
+end
+function Hold.Moving(frame) return move ~= nil and move.frame == frame end
 
 -- A tap anywhere ends the move. The release of the hold itself may arrive first: it ends
 -- nothing, nor does a click right after the move began or moved.
@@ -135,12 +165,12 @@ local function Tap()
   EndMove()
 end
 
-local function BeginMove(x, y, now)
-  local centreX, centreY = button:GetCenter()
+local function BeginMove(frame, x, y, now)
+  local centreX, centreY = frame:GetCenter()
   local width, height = Screen()
   if not centreX or not centreY or not width then return end
-  local ratio = ScaleOf(button) / ScaleOf(UIParent)
-  centreX, centreY = Keep(centreX * ratio, centreY * ratio, width, height)
+  local ratio = ScaleOf(frame) / ScaleOf(UIParent)
+  centreX, centreY = Keep(frame, centreX * ratio, centreY * ratio, width, height)
   if not catcher then
     catcher = CreateFrame("Button", NAME .. "Catcher", UIParent)
     catcher:SetFrameStrata("FULLSCREEN")
@@ -148,32 +178,32 @@ local function BeginMove(x, y, now)
     catcher:EnableMouse(true)
     catcher:SetScript("OnClick", Tap)
   end
-  move = { x = centreX, y = centreY, baseX = centreX, baseY = centreY, fromX = x, fromY = y,
+  move = { frame = frame, x = centreX, y = centreY, baseX = centreX, baseY = centreY, fromX = x, fromY = y,
     cursorX = x, cursorY = y, cursorAt = now, startedAt = now, held = true }
   catcher:Show()
 end
 
--- Only while the button is pressed or moving.
-local function Follow()
+-- Only while the frame is pressed or moving.
+local function Follow(frame)
   local x, y = Cursor()
   if not x then return end
   local now = GetTime()
   if move then
-    button.logo:SetVertexColor(1, 1, 1, 0.65 + 0.35 * math.sin(now * 6))
+    move.frame.Glow(0.65 + 0.35 * math.sin(now * 6))
     if x == move.cursorX and y == move.cursorY then return end
     local dx, dy = x - move.cursorX, y - move.cursorY
     local fresh = now - move.cursorAt >= TOUCH_GAP or dx * dx + dy * dy > MAX_JUMP * MAX_JUMP
     move.cursorX, move.cursorY, move.cursorAt = x, y, now
     if fresh then
-      -- A new touch, such as the tap that ends the move: the button stays.
+      -- A new touch, such as the tap that ends the move: the frame stays.
       move.fromX, move.fromY, move.baseX, move.baseY = x, y, move.x, move.y
       return
     end
     local width, height = Screen()
     if not width then return end
-    move.x, move.y = Keep(move.baseX + x - move.fromX, move.baseY + y - move.fromY, width, height)
+    move.x, move.y = Keep(move.frame, move.baseX + x - move.fromX, move.baseY + y - move.fromY, width, height)
     move.movedAt, move.held = now, false
-    SetCentre(move.x, move.y)
+    move.frame.Put(move.x, move.y)
     Save()
     return
   end
@@ -181,10 +211,10 @@ local function Follow()
   local dx, dy = x - press.x, y - press.y
   if dx * dx + dy * dy > SLOP * SLOP then
     press = nil
-    button:SetScript("OnUpdate", nil)
+    frame:SetScript("OnUpdate", nil)
   elseif now - press.at >= HOLD then
     press = nil
-    BeginMove(x, y, now)
+    BeginMove(frame, x, y, now)
   end
 end
 
@@ -195,42 +225,50 @@ local function Locked()
   return ok and locked and true or false
 end
 
-local function Down()
+local function Down(frame)
   if move or Locked() then return end
   local x, y = Cursor()
   if not x then return end
-  press = { x = x, y = y, at = GetTime() }
-  button:SetScript("OnUpdate", Follow)
+  press = { frame = frame, x = x, y = y, at = GetTime() }
+  frame:SetScript("OnUpdate", Follow)
 end
 
-local function Click()
+local function Click(frame)
   press = nil
   if move then return end
-  button:SetScript("OnUpdate", nil)
-  if GetTime() >= ignoreUntil then Window.Toggle() end
+  frame:SetScript("OnUpdate", nil)
+  if frame.Tap and GetTime() >= ignoreUntil then frame.Tap() end
+end
+
+function Hold.Movable(frame)
+  frame:EnableMouse(true)
+  frame:RegisterForClicks("LeftButtonUp")
+  frame:SetScript("OnMouseDown", Down)
+  frame:SetScript("OnClick", Click)
 end
 
 local function Build()
   button = CreateFrame("Button", NAME, UIParent)
   button:SetFrameStrata("MEDIUM") -- under our window
-  button:EnableMouse(true)
-  button:RegisterForClicks("LeftButtonUp")
   button.logo = button:CreateTexture(nil, "ARTWORK")
   button.logo:SetTexture("Interface\\AddOns\\unrealHomefront\\media\\logo")
   button.logo:SetAllPoints(button)
-  button:SetScript("OnMouseDown", Down)
-  button:SetScript("OnClick", Click)
+  button.Put, button.Tap = SetCentre, Window.Toggle
+  button.Glow = function(alpha) button.logo:SetVertexColor(1, 1, 1, alpha) end
+  button.Save = function(x, y)
+    local preferences = UH.Preferences()
+    if preferences then preferences.hudX, preferences.hudY = x, y end
+  end
+  Hold.Movable(button)
   button:Hide()
 end
 
 local function Refresh()
   local core = UH.Core()
   if not core or not core.Mobile() or not UH.Preferences() then return end
-  -- The client hides its HUD for a cinematic or the map: ours goes with it.
-  local menu = getglobal(QUICK_MENU)
-  if not UH.HudButton() or menu and not menu:IsVisible() then
+  if not UH.HudButton() or Hold.Hidden() then
     if button then
-      EndMove()
+      Hold.End(button)
       button:Hide()
     end
     return
@@ -247,7 +285,7 @@ local function Refresh()
     button:Show()
     placedX, placedY = nil, nil
   end
-  if move then return end
+  if Hold.Moving(button) then return end
   if settling > 0 then settling, placedX, placedY = settling - 1, nil, nil end
   Place()
 end

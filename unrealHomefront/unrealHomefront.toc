@@ -6,12 +6,13 @@
 ## Notes-ruRU: Поселения, торговля, частные предприятия и Crowns.
 ## Notes-zhCN: 定居点、贸易、私营企业与 Crowns。
 ## Author: Tom
-## Version: 0.2.0
+## Version: 0.3.0
 ## SavedVariables: UnrealHomefrontDB
 ## OptionalDeps: unrealCore, unrealHomefront_Cloud
 
 libs\UnrealSettings\Widgets.lua
 libs\UnrealSettings\Window.lua
+libs\UnrealSettings\Like.lua
 libs\UnrealSettings\Update.lua
 libs\UnrealSettings\TouchKit.lua
 libs\UnrealSettings\Touch.lua
@@ -78,6 +79,8 @@ modules\refugees.lua
 modules\party.lua
 modules\dungeon.lua
 modules\version.lua
+modules\like.lua
+modules\companion.lua
 modules\status.lua
 ui\skin.lua
 ui\float.lua
@@ -101,10 +104,14 @@ ui\online.lua
 ui\start.lua
 ui\settings.lua
 ui\paste.lua
+ui\companion.lua
 ui\manual.lua
 ui\news.lua
 ui\entry.lua
 ui\minimap.lua
 ui\hud.lua
+ui\held.lua
 ui\contours.lua
+ui\map_stock.lua
 ui\map.lua
+ui\minimap_areas.lua

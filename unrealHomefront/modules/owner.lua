@@ -93,6 +93,20 @@ function Owner.Status(own)
   return Owner.Missing(own)[1] and "empty" or "active"
 end
 
+-- When a workshop or a forge at work has more to show: { units, left in seconds, share of the
+-- wait that is gone }. Its stock grows once a minute (UH.Network.State), so the wait ends with
+-- the minute that completes a unit.
+function Owner.Next(own)
+  local stock, pace = own.business.stock[Business.PRODUCT[own.kind]], Business.Pace(own.business) / 60
+  local whole, now = math.floor(stock), UH.Network.Now()
+  -- Bought during this very minute, it began after it.
+  local late = math.max(0, (own.business.since or 0) - (now - now % 60)) / 60
+  local minutes = math.max(1, math.ceil((whole + 1 - stock) / pace + late - 1e-6))
+  local left = minutes * 60 - now % 60
+  return { units = math.max(1, math.floor(stock + (minutes - late) * pace + 1e-6) - whole), left = left,
+    share = math.max(0, 1 - left / math.max(60, 60 / pace)) }
+end
+
 -- Licences of the character's faction and of this type in a zone.
 local function Owners(state, kind, faction)
   local count, now = 0, UH.Network.Now()

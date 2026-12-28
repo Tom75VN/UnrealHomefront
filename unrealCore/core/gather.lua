@@ -319,7 +319,7 @@ function Gather.OnWarfront(body, sender, now)
       reply[fields] = reply[fields] or now + 0.5 + math.random() * 2.5
     end
   elseif kind == "X" then
-    local _, _, id, epoch, stock, age, status = string.find(fields, "^([^,]+),(%d+),%d+,(%d+),%d+,(%d+),[AH],([INO])$")
+    local _, _, id, epoch, stock, crew, age, status = string.find(fields, "^([^,]+),(%d+),%d+,(%d+),(%d+),(%d+),[AH],([INO])$")
     local info = id and Info(id)
     stock, epoch, age = tonumber(stock), tonumber(epoch), tonumber(age)
     if not info or #tostring(stock) > 3 or stock > info.stock or epoch > 999999 then return end
@@ -331,6 +331,8 @@ function Gather.OnWarfront(body, sender, now)
       counted[id] = status ~= "O" and now or nil
     elseif not Counted(id, now) then
       local site = Current(id)
+      -- An older count: it has refilled since, unless someone was gathering.
+      if tonumber(crew) == 0 then stock = math.min(info.stock, stock + info.refill * age / 60) end
       if stock < site.level - MARGIN then site.level = stock end
     end
   end

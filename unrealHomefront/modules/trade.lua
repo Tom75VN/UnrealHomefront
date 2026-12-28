@@ -143,8 +143,15 @@ function Deals.Order(place, business, slot, resource, units, price)
     price = units > 0 and price or 0 })
 end
 
--- What delivering would pay: { resource, quantity, total, tax, net, carry }, or
--- nil and why.
+-- What an order pays for a quantity, whether or not it can be delivered now:
+-- { resource, quantity, total, tax, net, carry }.
+function Deals.Payment(order, quantity)
+  local total = Trade.Total(quantity, order.price)
+  local tax, carry = Money.Tax(total, UH.Purse.TaxOwed())
+  return { resource = order.resource, quantity = quantity, total = total, tax = tax, net = total - tax, carry = carry }
+end
+
+-- What delivering now would pay, as Deals.Payment, or nil and why.
 function Deals.QuoteDelivery(place, owner, business, slot, quantity)
   local order, state = Deals.Get(place, owner, "order" .. business .. slot)
   if not order or order.left < 1 or not Trade.Alive(state, owner, business, UH.Network.Now()) then
@@ -155,10 +162,9 @@ function Deals.QuoteDelivery(place, owner, business, slot, quantity)
   if not Trade.Open(order, Price.Unit(state.settlement, resource)) then return nil, "outbid" end
   quantity = math.min(quantity, order.left, UH.Purse.Get(resource) or 0, UH.Settings.ledger.maxUnits)
   if quantity < 1 then return nil, "none" end
-  local total = Trade.Total(quantity, order.price)
-  if total < 1 then return nil, "small" end
-  local tax, carry = Money.Tax(total, UH.Purse.TaxOwed())
-  return { resource = resource, quantity = quantity, total = total, tax = tax, net = total - tax, carry = carry }
+  local payment = Deals.Payment(order, quantity)
+  if payment.total < 1 then return nil, "small" end
+  return payment
 end
 
 function Deals.Deliver(place, owner, business, slot, shown)
@@ -485,14 +491,16 @@ function Deals.Slots()
   return list
 end
 
--- What other players of the faction offer now.
-function Deals.Market()
+-- What other players of the faction offer now. own: with the orders of the character too, each
+-- with its number, as in Deals.Slots.
+function Deals.Market(own)
   local list, me, core, now = {}, Me(), UH.Core(), UH.Network.Now()
   if not core or not me or not now then return list end
   local faction = core.Faction()
   local function look(place, state)
     for _, deal in pairs(state.deals) do
-      local business = deal.author ~= me and ORDER[deal.type]   -- not an account, nor the security of a zone
+      local mine = deal.author == me
+      local business = (not mine or own and deal.type == "order") and ORDER[deal.type]   -- not an account, nor the security of a zone
         and Trade.Alive(state, deal.author, deal.business, now)
       if business and business.faction == faction then
         local open = deal.type == "order" and deal.left >= 1
@@ -504,7 +512,10 @@ function Deals.Market()
         end
         if open then
           list[#list + 1] = { type = deal.type, place = place, owner = deal.author, business = deal.business,
-            resource = deal.resource, slot = deal.slot }
+            resource = deal.resource, slot = deal.slot, own = mine or nil }
+          for number, slot in ipairs(mine and Trade.SLOTS or {}) do
+            if slot == deal.slot then list[#list].number = number end
+          end
         end
       end
     end

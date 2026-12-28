@@ -8,7 +8,7 @@ local Kit = Window.Kit
 -- phone. If neither takes them, they are a page of the Homefront window, opened by its gear.
 local MEDIA = "Interface\\AddOns\\unrealHomefront\\media\\"
 local ID, PAGE, ICON, FLAGS = "homefront", "homefront.language", MEDIA .. "logo", MEDIA .. "Flags\\"
-local ROW, WIDE, TOP = 44, 460, 88
+local ROW, WIDE, TOP = 36, 460, 88
 
 -- Our own page; returns what shows its choices again.
 local function Build(parent)
@@ -17,37 +17,34 @@ local function Build(parent)
   Kit.Middle(panel, width / 2, -52, "CENTER", Kit.HEADING):SetText(L("LANGUAGE"))
   Kit.Middle(panel, width / 2, -70, "CENTER", Kit.IVORY):SetText(L("LANGUAGE_HINT"))
   local rows, reload, state, icon = {}, nil, nil, nil
-  local sizable, slider, amount, less, more = Window.Sizable()
+  local sizable, sizers, bar, gauge, name, touch = Window.Sizable(), {}, nil, nil, nil, nil
   local core = UH.Core()
   local phone = core and core.Mobile()
-  -- On PC the window size needs the room, on a phone the icon on the screen.
-  local line = sizable and 32 or phone and 36 or ROW
+  -- A finger needs 35; on PC the other choices need the room.
+  local line = phone and ROW or 28
   Kit.Line(panel, (width - WIDE) / 2, 1 - TOP, WIDE)
   local function Refresh()
     local chosen = UH.ChosenLanguage()
     for language, row in pairs(rows) do row.Mark(language == chosen and "Selected" or "Normal") end
     Kit.Shown(reload, chosen ~= UH.Language())
-    -- Not while it is held: it would go back to the size before.
-    if slider and not slider.grip.Held() then
-      local sizes, size = Window.SIZES, Window.Size()
-      slider.Set(sizes.least / sizes.step, sizes.most / sizes.step, size / sizes.step)
-      amount:SetText(size .. "%")
-      Kit.Enabled(less, size > sizes.least)
-      Kit.Enabled(more, size < sizes.most)
+    for _, Show in ipairs(sizers) do Show() end
+    local function Say(text, on)
+      text:SetText(L(on and "SYNC_ON" or "SYNC_OFF"))
+      Kit.Color(text, on and Kit.GREEN or Kit.GREY)
     end
-    if icon then
-      local on = UH.HudButton()
-      icon:SetText(L(on and "SYNC_ON" or "SYNC_OFF"))
-      Kit.Color(icon, on and Kit.GREEN or Kit.GREY)
-    end
-    if state then
-      local on = UH.Web.AtLogin()
-      state:SetText(L(on and "SYNC_ON" or "SYNC_OFF"))
-      Kit.Color(state, on and Kit.GREEN or Kit.GREY)
-    end
+    if icon then Say(icon, UH.HudButton()) end
+    local on = UH.HeldBar.On()
+    Say(bar, on)
+    Say(gauge, on and UH.HeldBar.Gauge())
+    Kit.Color(name, on and Kit.WHITE or Kit.GREY)
+    Kit.Enabled(touch, on)   -- nothing to put a gauge on
+    if state then Say(state, UH.Web.AtLogin()) end
   end
+  -- Two on a line: the other choices need the room.
+  local half, lines = WIDE / 2, math.ceil(#UH.LANGUAGES / 2)
   for index, language in ipairs(UH.LANGUAGES) do
-    local row = Kit.Row(panel, index, (width - WIDE) / 2, -TOP - (index - 1) * line, WIDE, line, function()
+    local place, right = math.ceil(index / 2), index % 2 == 0 and half or 0
+    local row = Kit.Row(panel, place, (width - WIDE) / 2 + right, -TOP - (place - 1) * line, half, line, function()
       UH.ChooseLanguage(language)
       Refresh()
     end)
@@ -59,56 +56,75 @@ local function Build(parent)
     row.name = Kit.Middle(row, 52, -line / 2, "LEFT")
     row.name:SetText(L("LANG_" .. language))
     if language == UH.GameLanguage() then
-      Kit.Middle(row, WIDE - 12, -line / 2, "RIGHT", Kit.GREY, "GameFontHighlightSmall"):SetText(L("LANGUAGE_GAME"))
+      Kit.Middle(row, half - 12, -line / 2, "RIGHT", Kit.GREY, "GameFontHighlightSmall"):SetText(L("LANGUAGE_GAME"))
     end
     rows[language] = row
   end
-  reload = Kit.Button(panel, (width - 220) / 2, -TOP - #UH.LANGUAGES * line - 8, 220, L("RELOAD"), function() ReloadUI() end, true, 34)
-  -- Under the reload button: 8, 34 and 8.
-  local top = -TOP - #UH.LANGUAGES * line - 50
-  if sizable then
-    local left = (width - WIDE) / 2
+  -- In the header: under the languages every line has its place.
+  reload = Kit.Button(panel, width - 12 - 220, -5, 220, L("RELOAD"), function() ReloadUI() end, true, 26)
+  -- 8 under the languages, then lines of 36: 88 + 3 x 28 + 8 + 5 x 36 = 360 on PC, and on a phone
+  -- 88 + 3 x 36 + 8 + 5 x 36 = 384.
+  local left, top = (width - WIDE) / 2, -TOP - lines * line - 8
+  -- A size in percent. It is applied on release: the window, and this bar with it, would move
+  -- under the mouse.
+  local function Sizer(label, sizes, Size, SetSize)
     Kit.Line(panel, left, top, WIDE)
-    Kit.Middle(panel, left + 12, top - ROW / 2, "LEFT"):SetText(L("WINDOW_SIZE"))
-    local step, y = Window.SIZES.step, top - (ROW - 26) / 2
+    Kit.Middle(panel, left + 12, top - ROW / 2, "LEFT"):SetText(label)
+    local step, y, amount = sizes.step, top - (ROW - 26) / 2, nil
     local function Apply(size)
-      Window.SetSize(size)
+      SetSize(size)
       Refresh()
     end
     -- From 180: the button, 8, the bar of 150, 8, the button; then the size, at the edge.
-    less = Kit.Button(panel, left + 180, y, 30, "-", function() Apply(Window.Size() - step) end, false, 26)
-    -- The size is applied on release: the window, and this bar with it, would move under the mouse.
-    slider = Kit.Slider(panel, left + 218, top - (ROW - Kit.SLIDER) / 2, 150,
+    local less = Kit.Button(panel, left + 180, y, 30, "-", function() Apply(Size() - step) end, false, 26)
+    local slider = Kit.Slider(panel, left + 218, top - (ROW - Kit.SLIDER) / 2, 150,
       function(value) amount:SetText(value * step .. "%") end,
       function(value) Apply(value * step) end)
-    more = Kit.Button(panel, left + 376, y, 30, "+", function() Apply(Window.Size() + step) end, false, 26)
+    local more = Kit.Button(panel, left + 376, y, 30, "+", function() Apply(Size() + step) end, false, 26)
     amount = Kit.Middle(panel, left + WIDE - 12, top - ROW / 2, "RIGHT")
     top = top - ROW
-  else
-    top = top - 8
+    sizers[#sizers + 1] = function()
+      -- Not while it is held: it would go back to the size before.
+      if slider.grip.Held() then return end
+      local size = Size()
+      slider.Set(sizes.least / step, sizes.most / step, size / step)
+      amount:SetText(size .. "%")
+      Kit.Enabled(less, size > sizes.least)
+      Kit.Enabled(more, size < sizes.most)
+    end
   end
-  if phone then
-    Kit.Line(panel, (width - WIDE) / 2, top, WIDE)
-    local row = Kit.Row(panel, 1, (width - WIDE) / 2, top, WIDE, ROW, function()
-      UH.SetHudButton(not UH.HudButton())
+  -- Something shown on the screen or not, and a word about it.
+  local function Choice(label, hint, click)
+    Kit.Line(panel, left, top, WIDE)
+    local row = Kit.Row(panel, 1, left, top, WIDE, ROW, function()
+      click()
       Refresh()
     end)
-    Kit.Middle(row, 12, -(ROW / 2 - 7), "LEFT"):SetText(L("HUD_ICON"))
-    Kit.Middle(row, 12, -(ROW / 2 + 8), "LEFT", Kit.GREY, "GameFontHighlightSmall"):SetText(L("HUD_ICON_HINT"))
-    icon = Kit.Middle(row, WIDE - 12, -ROW / 2, "RIGHT")
+    local title = Kit.Middle(row, 12, -(ROW / 2 - 7), "LEFT")
+    title:SetText(label)
+    Kit.Middle(row, 12, -(ROW / 2 + 8), "LEFT", Kit.GREY, "GameFontHighlightSmall"):SetText(hint)
     top = top - ROW
+    return Kit.Middle(row, WIDE - 12, -ROW / 2, "RIGHT"), title, row
   end
+  if sizable then Sizer(L("WINDOW_SIZE"), Window.SIZES, Window.Size, Window.SetSize) end
+  if phone then
+    icon = Choice(L("HUD_ICON"), L("HUD_ICON_HINT"), function() UH.SetHudButton(not UH.HudButton()) end)
+  end
+  local held = UH.HeldBar
+  bar = Choice(L("HELD_BAR"), L(held.Hint()), function() held.Set(not held.On()) end)
+  gauge, name, touch = Choice(L("HELD_GAUGE"), L("HELD_GAUGE_HINT"), function() held.SetGauge(not held.Gauge()) end)
+  Sizer(L("HELD_SIZE"), held.SIZES, held.Size, held.SetSize)
   -- Without Warfront, whose own choice counts for both.
   if UH.Web.Ours() then
-    if not phone then Kit.Line(panel, (width - WIDE) / 2, top, WIDE) end
-    local sync = Kit.Row(panel, phone and 2 or 1, (width - WIDE) / 2, top, WIDE, ROW, function()
+    Kit.Line(panel, left, top, WIDE)
+    local sync = Kit.Row(panel, 1, left, top, WIDE, ROW, function()
       UH.Web.SetAtLogin(not UH.Web.AtLogin())
       Refresh()
     end)
     Kit.Middle(sync, 12, -ROW / 2, "LEFT"):SetText(L("SYNC_LOGIN"))
     state = Kit.Middle(sync, WIDE - 12, -ROW / 2, "RIGHT")
     Kit.Middle(panel, width / 2, top - ROW - 14, "CENTER", Kit.IVORY):SetText(L("SYNC_LOGIN_HINT"))
-    -- Never on a phone, whose app needs Warfront. Down to 12 from the edge: 386 + 26 + 26 = 438.
+    -- Never on a phone, whose app needs Warfront. 360 + 26 + 26 = 412.
     if not phone and UH.Web.CompanionState() == "missing" then
       Kit.Button(panel, (width - 240) / 2, top - ROW - 26, 240, L("COMPANION_GET"), function()
         UH.Web.GetCompanion()
@@ -173,10 +189,37 @@ local function BuildThere(ui, parent)
     size.SetPoint("TOPLEFT", parent, "TOPLEFT", 14, get and -272 or sync and -232 or -176)
     table.insert(controls, size)
   end
+  -- What the character carries on the screen: 56 under the size of the window, then as above.
+  local held, bar, gauge, scale = UH.HeldBar, nil, nil, nil
+  local function Usable() if gauge.SetEnabled then gauge.SetEnabled(held.On()) end end
+  if size and type(ui.CreateCheckbox) == "function" then
+    local y = (get and -272 or sync and -232 or -176) - 56
+    bar = ui.CreateCheckbox(parent, { text = L("HELD_BAR"), value = held.On(), onChange = function(on)
+      held.Set(on)
+      Usable()
+    end })
+    bar.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y)
+    local how = ui.CreateSettingsLabel(parent, {})
+    how:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 24)
+    how:SetText(L(held.Hint()))
+    gauge = ui.CreateCheckbox(parent, { text = L("HELD_GAUGE"), value = held.Gauge(), onChange = held.SetGauge })
+    gauge.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 52)
+    Usable()
+    scale = ui.CreateSlider(parent, { text = L("HELD_SIZE") .. " (%)", min = held.SIZES.least, max = held.SIZES.most,
+      step = held.SIZES.step, value = held.Size(), onChange = held.SetSize })
+    scale.SetPoint("TOPLEFT", parent, "TOPLEFT", 14, y - 108)
+    for _, control in ipairs({ bar, how, gauge, scale }) do table.insert(controls, control) end
+  end
   return controls, function()
     choice.SetValue(UH.ChosenLanguage())
     if sync then sync.SetValue(UH.Web.AtLogin()) end
     if size then size.SetValue(Window.Size()) end
+    if bar then
+      bar.SetValue(held.On())
+      gauge.SetValue(held.Gauge())
+      Usable()
+      scale.SetValue(held.Size())
+    end
   end
 end
 
@@ -213,6 +256,13 @@ local function Category()
       table.insert(items, { key = "homefront.hud", kind = "toggle", title = L("HUD_ICON"), desc = L("HUD_ICON_HINT"),
         get = UH.HudButton, set = UH.SetHudButton })
     end
+    local held = UH.HeldBar
+    table.insert(items, { key = "homefront.held", kind = "toggle", title = L("HELD_BAR"), desc = L(held.Hint()),
+      get = held.On, set = held.Set })
+    table.insert(items, { key = "homefront.heldGauge", kind = "toggle", needs = "homefront.held", title = L("HELD_GAUGE"),
+      desc = L("HELD_GAUGE_HINT"), get = held.Gauge, set = held.SetGauge })
+    table.insert(items, { key = "homefront.heldSize", kind = "stepper", min = held.SIZES.least, max = held.SIZES.most,
+      step = held.SIZES.step, suffix = "%", needs = "homefront.held", title = L("HELD_SIZE"), get = held.Size, set = held.SetSize })
     if UH.Web.Ours() then
       table.insert(items, { key = "homefront.sync", kind = "toggle", title = L("SYNC_LOGIN"), desc = L("SYNC_LOGIN_HINT"),
         get = UH.Web.AtLogin, set = UH.Web.SetAtLogin })

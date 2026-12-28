@@ -1,4 +1,4 @@
 UnrealHomefront = UnrealHomefront or {}
 
 -- The same as ## Version in the .toc (tools/test_game.lua).
-UnrealHomefront.version = "0.2.0"
+UnrealHomefront.version = "0.3.0"
