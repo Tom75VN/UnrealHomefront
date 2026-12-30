@@ -184,6 +184,7 @@ function Owner.Buy(place, kind, shown)
   if not recorded then return nil, why end
   UH.Purse.Spend("Crowns", offer.price)
   UH.Score.Bought(place, kind, offer.price)
+  UH.Sound.Play("business")
   return true
 end
 
@@ -213,6 +214,43 @@ function Owner.Pay(place, kind, shown)
   local recorded, why = UH.Network.Act({ kind = "P", place = place, business = kind })
   if not recorded then return nil, why end
   UH.Purse.Spend("Crowns", price)
+  UH.Sound.Play("coins")
+  return true
+end
+
+-- Giving up, from anywhere -----------------------------------------------------------
+
+-- Why it cannot be given up now, or nil: "gone" or "hauled" (a carrier is on its way).
+function Owner.Held(place, kind)
+  local own, state = Owner.Get(place, kind), UH.Network.State(place)
+  if not own or not state then return "gone" end
+  if UH.Trade.Carrying(state, own.business.author, kind, UH.Network.Now()) then return "hauled" end
+  return nil
+end
+
+-- Whether the character gave this one up: it was not lost.
+function Owner.GaveUp(place, kind)
+  local state, me = UH.Network.State(place), UH.Core() and UH.Core().Me()
+  return state ~= nil and me ~= nil and state.gone[UH.Ledger.Key(me, kind)] ~= nil
+end
+
+-- What all the others cost a week: now, then without this one.
+function Owner.UpkeepWithout(place, kind)
+  local list, now, after = Owner.List(), 0, 0
+  for _, own in ipairs(list) do
+    if own.place ~= place or own.kind ~= kind then
+      now, after = now + Business.Upkeep(own.kind, #list), after + Business.Upkeep(own.kind, #list - 1)
+    end
+  end
+  return now, after
+end
+
+-- For good: its stock is lost and no Crowns are paid back. true, or nil and why.
+function Owner.Abandon(place, kind)
+  local reason = Owner.Held(place, kind)
+  if reason then return nil, reason end
+  local recorded, why = UH.Network.Act({ kind = "U", place = place, business = kind })
+  if not recorded then return nil, why end
   return true
 end
 
@@ -243,6 +281,7 @@ function Owner.Take(place, kind, resource, shown)
   UH.Purse.Gain(resource, quote.quantity)
   UH.Score.Moved()
   UH.Score.Taken(resource, quote.quantity)
+  UH.Sound.Play("goods")
   return quote
 end
 
@@ -269,5 +308,6 @@ function Owner.Deposit(place, kind, resource, shown)
   UH.Purse.Spend(resource, quote.quantity)
   if quote.tax > 0 then UH.Purse.Spend("Crowns", quote.tax) end
   UH.Purse.OweTax(quote.carry)
+  UH.Sound.Play("goods")
   return quote
 end

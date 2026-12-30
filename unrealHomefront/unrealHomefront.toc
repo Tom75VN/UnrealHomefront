@@ -6,7 +6,7 @@
 ## Notes-ruRU: Поселения, торговля, частные предприятия и Crowns.
 ## Notes-zhCN: 定居点、贸易、私营企业与 Crowns。
 ## Author: Tom
-## Version: 0.3.0
+## Version: 0.4.0
 ## SavedVariables: UnrealHomefrontDB
 ## OptionalDeps: unrealCore, unrealHomefront_Cloud
 
@@ -48,6 +48,7 @@ rules\business.lua
 rules\sale.lua
 rules\mine.lua
 rules\clock.lua
+rules\patron.lua
 rules\trade.lua
 rules\ledger.lua
 rules\sync.lua
@@ -56,6 +57,7 @@ core\events.lua
 core\start.lua
 core\messages.lua
 core\save.lua
+core\sound.lua
 core\purse.lua
 modules\iron.lua
 modules\network.lua
@@ -77,6 +79,7 @@ modules\kills.lua
 modules\hunt.lua
 modules\refugees.lua
 modules\party.lua
+modules\gift.lua
 modules\dungeon.lua
 modules\version.lua
 modules\like.lua
@@ -90,12 +93,15 @@ ui\window_mobile.lua
 ui\refugees.lua
 ui\letters.lua
 ui\home.lua
+ui\patron.lua
 ui\settlement.lua
+ui\history.lua
 ui\business.lua
 ui\card.lua
 ui\haul.lua
 ui\contract.lua
 ui\deal.lua
+ui\order.lua
 ui\late.lua
 ui\trade.lua
 ui\rank.lua
@@ -110,6 +116,7 @@ ui\news.lua
 ui\entry.lua
 ui\minimap.lua
 ui\hud.lua
+ui\anchor.lua
 ui\held.lua
 ui\contours.lua
 ui\map_stock.lua

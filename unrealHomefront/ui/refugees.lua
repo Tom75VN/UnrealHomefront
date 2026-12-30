@@ -61,22 +61,26 @@ end
 
 function UH.RefugeesMet(count)
   local place = UH.Market.Nearest()
+  UH.Sound.Play("refugees")
   Tell("Refugees", string.format(L("REFUGEES_MET"), count), place and string.format(L("REFUGEES_TAKE"), (Kit.Place(place)))
     or L("REFUGEES_TAKE_ANY"), Kit.GOLD)
 end
 
 function UH.RefugeesSettled(place, count)
   local town = UH.Market.State(place)
+  UH.Sound.Play("success")
   Tell("Refugees", string.format(L("REFUGEES_SETTLED"), count, (Kit.Place(place))),
     string.format(L("POPULATION"), Kit.Whole(town.population), Kit.Whole(town.housing)), Kit.GREEN)
 end
 
 function UH.RefugeesWaiting(place)
+  UH.Sound.Play("refuse")
   Tell("Refugees", string.format(L("REFUGEES_FULL"), (Kit.Place(place))), L("REFUGEES_WAIT"), Kit.ORANGE)
 end
 
 function UH.PartyStarted(place)
   local V = UH.Settings.tavern
+  UH.Sound.Play("banquet")
   Tell(Kit.ICONS.tavern, string.format(L("PARTY_STARTED"), (Kit.Place(place))),
     string.format(L("PARTY_GIVES"), V.arrivePercent, V.growthTimes, V.partyHours), Kit.GOLD)
 end

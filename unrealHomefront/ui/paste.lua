@@ -33,6 +33,7 @@ local function Import()
   else
     Refresh()
     Say("SYNC_REFUSED", Kit.RED)
+    UH.Sound.Play("refuse")
   end
 end
 

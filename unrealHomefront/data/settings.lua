@@ -54,7 +54,7 @@ UH.Settings = {
       },
     },
     needPer100 = {                 -- GDD 18: units per day for 100 inhabitants
-      Food = 125,
+      Food = 375,
       Tools = 80,
       Materials = 20,              -- housing upkeep
       Iron = 360,                  -- public workshop and forge
@@ -71,14 +71,14 @@ UH.Settings = {
     },
     freeHousingPercent = 20,       -- GDD 7: places wanted above the population
     materialsPerPlace = 10,        -- GDD 18
-    fullHappinessDays = 7,         -- GDD 7: 0 day = 0 %, half = 50 %
+    fullHappinessDays = 2,         -- GDD 7: 0 day = 0 %, half = 50 %
     stableHappinessPercent = 50,   -- GDD 7, 18
     growthPercent = 10,            -- GDD 18: per day at 100 % happiness
     declinePercent = 5,            -- GDD 18: per day at 0 % happiness
   },
 
   tavern = {                       -- GDD 7, 18
-    gaugeDays = 4,                 -- of Food for the whole population
+    gaugePer100 = 1000,            -- Food for 100 inhabitants
     arrivePercent = 10,            -- of the population, at once when the party starts
     growthTimes = 4,               -- during the party
     partyHours = 24,
@@ -154,6 +154,7 @@ UH.Settings = {
     advisedPercent = 80,           -- GDD 10: of the best settlement price
     priceChangeSeconds = 60,       -- GDD 10
     previousSeconds = 3600,        -- GDD 10, 18: the price before a change still counts this long
+    orderAbovePercent = 20,   -- GDD 10, 18: a buy order is published at least this much above the settlement
     maxPriceTimes = 3,             -- GDD 10, 18: of the base price of the resource in the zone
     perBusiness = 3,               -- GDD 10, 18: orders or transports of one business at once
   },
@@ -162,11 +163,13 @@ UH.Settings = {
     maxUnits = 7000,               -- GDD 10: more than any business holds, so no limit for a player
     seconds = 3600,                -- GDD 18
     maxReward = 5000,              -- GDD 18: Crowns
+    valuePercent = 20,             -- GDD 10, 18: of the value on arrival, always part of the reward
   },
 
   hunt = {                         -- a hunting mission of a settlement
-    monsters = 30,                 -- GDD 10, 18: to kill in its zone, grey or not
+    monsters = 30,                 -- GDD 10, 18: to kill in any zone, grey or not
     crowns = 10,                   -- GDD 10, 18: from its treasury, for each one that is not grey
+    created = 20,                  -- GDD 10, 18: new Crowns added to them; each client counts only its own
     perDay = 3,                    -- GDD 10, 18: finished by one character, everywhere
   },
 
@@ -189,6 +192,10 @@ UH.Settings = {
     townPerDay = 200,              -- settled in one settlement by everyone, only against false actions
   },
 
+  patron = {                       -- GDD 9, 18: Crowns given to a settlement, and destroyed
+    minimum = 1000,                -- in one gift
+  },
+
   score = {                        -- GDD 3: the two rankings
     perUnit = 1,                   -- GDD 18: points for a unit gathered
     carriedPerPoint = 5,           -- GDD 18: units carried to a settlement for one point
@@ -206,9 +213,12 @@ UH.Settings = {
     openingTime = 1798394400,      -- what is older than this moment of that day counts for nothing
   },
 
+  -- true: open since ledger.openingDay; a number: the UTC day it opens, to fix at the release that opens it.
   openSettlements = {              -- GDD 4: the others stay closed, on the map only
     EFEC01 = true, WFEC01 = true, RREC01 = true, DKEC01 = true, -- Goldshire, Sentinel Hill, Lakeshire, Darkshire
     DUEC01 = true, MUEC01 = true, BREC01 = true, SMEC01 = true, -- Razor Hill, Bloodhoof Village, Crossroads, Sun Rock Retreat
+    AVEC02 = 20817, HFEC02 = 20817, AHEC01 = 20817, TAEC01 = 20817, -- Astranaar, Southshore, Refuge Pointe, Gadgetzan
+    AVEC01 = 20817, HFEC01 = 20817, AHEC02 = 20817, TAEC02 = 20817, -- Splintertree Post, Tarren Mill, Hammerfall, Gadgetzan
   },
 
   played = {                       -- GDD 12: the play time kept by the server

@@ -20,7 +20,7 @@ end
 
 function Tavern.Size(settlement)
   if settlement.tavern.size > 0 then return settlement.tavern.size end
-  return math.max(1, Round.Whole(Price.Need(settlement, "Food") * T.gaugeDays))
+  return math.max(1, Round.Whole(settlement.population * T.gaugePer100 / 100))
 end
 
 -- Whether a party is on at the hour of this settlement.
@@ -132,7 +132,7 @@ end
 function Tavern.Read(food, size, ends, late, hour, most)
   local party = ends > hour
   if food < 0 or late < 0 or size < 0 or food > size or size > 0 and food == 0
-    or size > most * S.settlement.needPer100.Food / 100 * T.gaugeDays + 1
+    or size > most * T.gaugePer100 / 100 + 1
     or ends ~= 0 and (ends <= hour - T.restHours or ends > hour + T.partyHours)
     or party and size > 0 or not party and late > 0
     or ends == 0 and size > 0 and food == size

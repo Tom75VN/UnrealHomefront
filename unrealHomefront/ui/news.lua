@@ -10,7 +10,6 @@ local Drawer = {}
 Window.Drawer = Drawer
 
 local MEDIA = "Interface\\AddOns\\unrealHomefront\\media\\"
-local OPENING, CLOSING = MEDIA .. "Sounds\\LeftGlueScreenPopUpShort.wav", MEDIA .. "Sounds\\LeftGlueScreenPopDownShort.wav"
 local HEIGHT, SPLIT = 100, 400
 local SECONDS = 0.6         -- as long as the sounds
 local HANDLE_WIDTH, HANDLE_HEIGHT = 54, 20   -- under the message line, above the title of the drawer
@@ -344,5 +343,5 @@ function Drawer.Toggle()
   Drawer.Lift()
   Drawer.Refresh()
   mover:SetScript("OnUpdate", Step)
-  PlaySoundFile(target > 0 and OPENING or CLOSING)
+  UH.Sound.Play(target > 0 and "open" or "close")
 end

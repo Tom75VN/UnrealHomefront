@@ -44,5 +44,6 @@ UH.EverySecond(function()
   local place, campaign = core.Captured()
   if place and Capture.Pay(place, campaign) then
     UH.Window.Say(string.format(L("CAPTURE_BONUS"), UH.Window.Kit.Whole(BONUS)))
+    UH.Sound.Play("coins")
   end
 end)

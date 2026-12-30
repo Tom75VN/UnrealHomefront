@@ -125,11 +125,20 @@ end
 
 -- The client gives the position on its current map only: a closed map is set
 -- back to the player's zone after a zone change or after the player browsed.
--- While another zone is shown, the last position stands for a few seconds.
+-- While another zone is shown, the last position stands until the character moves,
+-- then for a few seconds.
 local BROWSE_SECONDS, SAMPLE_SECONDS = 5, 0.5
 local stale, nextSetAt, wasOpen = true, 0, false
 local last, sample = nil, nil
-local function Stale() stale, nextSetAt = true, 0 end
+local function Stale()
+  stale, nextSetAt = true, 0
+  if last then last.moved = true end
+end
+
+-- IsPlayerMoving only knows the keys and the stick. Without it, nobody stands still.
+local function Still()
+  return type(IsPlayerMoving) == "function" and not Yes(IsPlayerMoving) and not Yes(IsAutoRunning) and not Yes(UnitOnTaxi, "player")
+end
 Core.On("ZONE_CHANGED_NEW_AREA", Stale)
 Core.On("PLAYER_ENTERING_WORLD", function()
   Stale()
@@ -155,7 +164,11 @@ local function Read(now)
       return last
     end
   end
-  if open then return last and now - last.at <= BROWSE_SECONDS and last or nil end
+  if open then
+    if not last then return nil end
+    if not last.moved and Still() then last.at = now else last.moved = true end
+    return now - last.at <= BROWSE_SECONDS and last or nil
+  end
   stale = true
   if Inside() then nextSetAt = math.max(nextSetAt, now + 30) end
   return nil

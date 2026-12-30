@@ -2,14 +2,17 @@ local UH = UnrealHomefront
 local L = UH.L
 local H = UH.Settings.hunt
 
--- The mission board of a settlement (GDD 10): kill monsters in its zone, one mission
--- at a time. Only a finished mission is told to the others. Saved in the character:
+-- The mission board of a settlement (GDD 10): kill monsters in any zone, one mission at a
+-- time; the zone of that settlement becomes safer. Only a finished mission is told to the
+-- others. Saved in the character:
 -- hunt = { place = settlement, kills, paid = those that were not grey, secured,
 -- billed = its two lines recorded }.
 local Hunt = {}
 UH.Hunt = Hunt
 
-Hunt.MOST = H.monsters * H.crowns   -- the highest reward
+Hunt.EACH = H.crowns + H.created     -- for one that is not grey: from the treasury, then created
+Hunt.MOST = H.monsters * Hunt.EACH   -- the highest reward
+Hunt.SHARE = H.monsters * H.crowns   -- what the settlement pays of it
 
 local function Whole(value, most)
   return type(value) == "number" and value >= 0 and value <= most and value == math.floor(value)
@@ -51,24 +54,15 @@ function Hunt.Refusal(place)
   if Hunt.Current() then return "hunting" end
   if today >= H.perDay then return "hunted" end
   if UH.Market.Here() ~= place then return "away" end
-  if town.treasury < Hunt.MOST then return "bounty" end
+  if town.treasury < Hunt.SHARE then return "bounty" end
   return nil
 end
 
 -- Counting ---------------------------------------------------------------------------
 
-local map                        -- the last map known: none is while another one is open
-
-local function InZone(place)
-  local core = UH.Core()
-  if not core or UH.Kills.Instance() then return false end
-  map = core.Position() or map
-  return map ~= nil and map == core.MapKey(UH.World.settlements[place].map)
-end
-
 UH.Kills.On(function(_, trivial)
   local hunt = Hunt.Current()
-  if not hunt or hunt.kills >= H.monsters or not InZone(hunt.place) then return end
+  if not hunt or hunt.kills >= H.monsters or UH.Kills.Instance() then return end
   hunt.kills = hunt.kills + 1
   if not trivial then hunt.paid = hunt.paid + 1 end
 end)
@@ -80,6 +74,7 @@ function Hunt.Accept(place)
   local reason = Hunt.Refusal(place)
   if reason then return nil, reason end
   UH.Character().hunt = { place = place, kills = 0, paid = 0 }
+  UH.Sound.Play("contract")
   return true
 end
 
@@ -105,12 +100,14 @@ local function Finish(hunt)
     if not UH.Network.Act({ kind = "N", place = hunt.place, units = hunt.paid }) then return end
     hunt.billed = true
   end
-  local reward = hunt.paid * H.crowns
+  local reward = hunt.paid * Hunt.EACH
   UH.Character().hunt = nil
   UH.Guide.Hunted()
   UH.Refugees.Hunted()
   if reward > 0 then UH.Purse.Gain("Crowns", reward, L("FROM_HUNT")) end
-  UH.Window.Say(string.format(L("HUNT_DONE"), UH.Window.Kit.Whole(reward), UH.Settings.security.perMission))
+  UH.Window.Say(string.format(L("HUNT_DONE"), UH.Window.Kit.Whole(reward), (UH.Window.Kit.Place(hunt.place)),
+    UH.Settings.security.perMission))
+  UH.Sound.Play("hunt")
 end
 
 UH.EverySecond(function()
@@ -118,13 +115,13 @@ UH.EverySecond(function()
   if not hunt then return end
   if hunt.kills >= H.monsters then
     Finish(hunt)
-  elseif InZone(hunt.place) then
+  elseif not UH.Kills.Instance() then
     UH.Kills.Look()
   end
 end)
 
--- The mission to show outside the window: in its zone only.
+-- The mission to show outside the window: where monsters count.
 function Hunt.Shown()
   local hunt = Hunt.Current()
-  return hunt and InZone(hunt.place) and hunt or nil
+  return hunt and not UH.Kills.Instance() and hunt or nil
 end

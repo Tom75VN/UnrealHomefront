@@ -12,11 +12,11 @@ Gather resources, sell them where they are missing, buy your own businesses and 
 - **Sell** to the settlements of your faction. Prices rise when a settlement runs short and fall as its stock fills up.
 - **Buy businesses**: a Mine, Farm or Forest keeps producing while you are away; a Forge or Workshop turns Iron and Wood into Tools or Materials.
 - **Trade** with other players: post orders, sell your goods, or pay someone to carry them to another settlement.
-- **Hunt** in the zone of a settlement for Crowns and a safer zone, or run dungeons for Supplies.
+- **Hunt** for a settlement to earn Crowns and make its zone safer, or run dungeons for Supplies.
 - **Help settlements grow**: with enough Food and Tools, people are happy and more of them move in.
 - **Climb the rankings** by score and by fortune.
 
-Four settlements are open for each faction. Type `/uh` in game, then touch the question mark for the full guide.
+Eight settlements are open for each faction. Type `/uh` in game, then touch the question mark for the full guide.
 
 ## Install
 

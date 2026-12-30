@@ -25,17 +25,18 @@ local function Business(line) return L(line.business) end
 -- What completes the text DID_<kind> of an action. A delivered transport only tells its
 -- goods: its line counts those sold.
 local ABOUT = { S = Goods, W = Goods, R = Goods, Y = function(line) return Whole(line.quantity) .. " " .. L("Food") end,
-  O = Business, P = Business, T = Goods, D = Goods, Q = Goods, V = With, F = Resource,
-  M = With, H = Goods, A = Resource, L = Resource, G = Resource, E = Resource, B = With, X = Resource, Z = function() end, I = function(line) return Whole(line.units) end }
-local ICONS = { Z = "Hunting", I = "Refugees", Y = Kit.ICONS.tavern }
+  O = Business, P = Business, U = Business, T = Goods, D = Goods, Q = Goods, V = With, F = Resource,
+  M = With, H = Goods, A = Resource, L = Resource, G = Resource, E = Resource, B = With, X = Resource, Z = function() end, I = function(line) return Whole(line.units) end,
+  C = function(line) return Whole(line.total) end }
+local ICONS = { Z = "Hunting", I = "Refugees", Y = Kit.ICONS.tavern, C = "Crowns" }
 -- The small sign over the icon says what was done, the same for the same act everywhere: coins for
 -- a sale, a purse for a purchase, a roll for what is asked, a tick for what is done, and the arrows
 -- of the map (ui/map.lua) for goods taken or put down.
 local SIGNS = { S = "Coins", W = "Coins", R = "Coins", Y = "Coins",
-  O = "Fortune", P = "Maintenance", T = "TrendUp", D = "TrendDown",
+  O = "Fortune", P = "Maintenance", U = "Cross", T = "TrendUp", D = "TrendDown",
   Q = "Orders", V = "Check", F = "Trade", M = "Fortune",
   H = "Orders", A = "Next", L = "TrendUp", G = "Cross", E = "Check", B = "TrendDown", X = "Alert",
-  Z = "Check", I = "Housing" }
+  Z = "Check", I = "Housing", C = "Check" }
 
 local News = {}
 Window.News = News
@@ -66,6 +67,7 @@ local function Age(seconds)
   if hours % 24 == 0 then return string.format(L("DAYS"), days) end
   return string.format(L("DAYS_HOURS"), days, hours % 24)
 end
+News.Age = Age
 
 function News.Write(row, line, now)
   row.age:SetText(string.format(L("AGO"), Age(now - line.stamp)))

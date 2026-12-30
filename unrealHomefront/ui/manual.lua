@@ -14,7 +14,7 @@ local Text, Whole = Kit.Text, Kit.Whole
 -- A text never holds a number of the game: Values reads them all when a page opens, so
 -- that the guide follows every new balance (tools/test_game_manual.lua).
 local GROUPS = {
-  { icon = "Check", "welcome", "window", "crowns", "mint" },
+  { icon = "Check", "welcome", "window", "crowns", "mint", "patron" },
   { icon = "Mine", "gathering", "resources", "dungeons", "refugees" },
   { icon = "Settlements", "settlements", "population", "tavern", "prices", "production" },
   { icon = "Forest", "potential", "hunting", "security" },
@@ -22,7 +22,7 @@ local GROUPS = {
   { icon = "Trade", "orders", "offers", "transport" },
   { icon = "Info", "rankings", "journal", "warfront", "updates", "words" },
 }
-local ICONS = { welcome = "Home", window = "Settings", crowns = "Crowns", gathering = "Gold", resources = "Wood",
+local ICONS = { welcome = "Home", window = "Settings", crowns = "Crowns", patron = "Score", gathering = "Gold", resources = "Wood",
   dungeons = "Supplies", refugees = "Refugees", settlements = "Treasury", population = "Population", tavern = Kit.ICONS.tavern, prices = "Coins", mint = "Mint",
   production = "Forge", potential = "Food", hunting = "Hunting", security = "Security", businesses = "Fortune",
   upkeep = "Maintenance", licences = "Farm", workshops = "Workshop", orders = "Orders", offers = "Coins",
@@ -112,18 +112,21 @@ local function Values()
     mineGold = Number(B.licence.perDay.mine.Gold), mineIron = Number(B.licence.perDay.mine.Iron),
     farmFood = Number(B.licence.perDay.farm.Food), forestWood = Number(B.licence.perDay.forest.Wood),
     stockDays = Number(B.licence.stockDays), zoneCap = Number(B.licence.zoneCap),
-    advised = Number(S.market.advisedPercent), maxPrice = Number(S.market.maxPriceTimes),
+    advised = Number(S.market.advisedPercent), maxPrice = Number(S.market.maxPriceTimes), orderAbove = Number(S.market.orderAbovePercent),
     perBusiness = Number(S.market.perBusiness), changeMinutes = Minutes(S.market.priceChangeSeconds),
     previousMinutes = Minutes(S.market.previousSeconds),
     haulMinutes = Minutes(S.transport.seconds), haulReward = Crowns(S.transport.maxReward),
-    huntKills = Number(H.monsters), huntCrowns = Crowns(H.crowns), huntMost = Crowns(H.monsters * H.crowns), huntsPerDay = Number(H.perDay),
+    haulPercent = Number(S.transport.valuePercent),
+    huntKills = Number(H.monsters), huntCrowns = Crowns(H.crowns + H.created), huntMost = Crowns(H.monsters * (H.crowns + H.created)),
+    huntShare = Crowns(H.monsters * H.crowns), huntsPerDay = Number(H.perDay),
     securityStep = Number(S.security.perMission), securityBonus = Number(S.security.bonusPercent),
     securityLoss = Number(math.floor(100.5 - 100 * (S.security.keptPerHour / 1000000) ^ 24)),
     refugeeUnits = Number(R.gatherUnits), refugeeGather = Number(R.gatherPercent), refugeeHours = Number(R.gatherHours),
     refugeeQuest = Number(R.questPercent), refugeeKill = Number(R.killPercent), refugeeHunt = Number(R.perHunt),
     refugeeDungeon = Number(R.perDungeon), refugeesPerDay = Number(R.perDay), refugeesLimit = Number(R.carryLimit),
-    tavernDays = Number(S.tavern.gaugeDays), tavernPeople = Number(S.tavern.arrivePercent), tavernTimes = Number(S.tavern.growthTimes),
+    tavernFood = Number(S.tavern.gaugePer100), tavernPeople = Number(S.tavern.arrivePercent), tavernTimes = Number(S.tavern.growthTimes),
     tavernHours = Number(S.tavern.partyHours), tavernRest = Number(S.tavern.restHours),
+    giftLeast = Crowns(S.patron.minimum),
     perUnit = Number(S.score.perUnit), carried = Number(S.score.carriedPerPoint),
     towns = Number(#UH.Market.List()), newsDays = Number(S.ledger.windowDays),
   }

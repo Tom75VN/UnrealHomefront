@@ -2,25 +2,32 @@ local UH = UnrealHomefront
 local L, Skin, Window = UH.L, UH.Skin, UH.Window
 
 -- How the window opens without typing /uh: a button while the player stands in a
--- settlement, a mine, a farm or a forest, while an upkeep is late, in the zone of its
--- hunting mission, and while refugees are with the character. A phone also has the logo
+-- settlement, a mine, a farm or a forest, while an upkeep is late, during a
+-- hunting mission outside dungeons, and while refugees are with the character. A phone also has the logo
 -- on its screen (ui/hud.lua).
 local button
 
--- Under the window of what is gathered, or Warfront's capture panel, while one is
--- shown: their height changes, and on a phone they start lower. Else at the top of the screen,
--- as high as the picture of that panel: unrealUI has its experience bar above on a phone.
+-- Until the player moves it, under the window of what is gathered, or Warfront's capture panel,
+-- while one is shown: their height changes, and on a phone they start lower. Else at the top of the
+-- screen, as high as the picture of that panel: unrealUI has its experience bar above on a phone.
 local TOP, GAP = 24, 8
-local under = false   -- the panel, nil for the top of the screen, false before the first time
-local from            -- how far under the top of the screen, nil under a panel
-local function Place(panel, top)
-  button:ClearAllPoints()
-  if panel then
-    button:SetPoint("TOP", panel, "BOTTOM", 0, -GAP)
-  else
-    button:SetPoint("TOP", UIParent, "TOP", 0, -top)
-  end
-  under, from = panel, top
+
+-- The places of the button and of our window, each moved alone (ui/anchor.lua). With Warfront the
+-- panel is its own, and so is its place.
+local entry, gathered
+local function Alone()
+  local core = UH.Core()
+  return core ~= nil and core.Warfront() == nil
+end
+local function BuildPlaces(mobile)
+  entry = UH.Anchor({ name = "UnrealHomefrontEnterAnchor", mover = "homefront.button", key = "enter", label = "ANCHOR_BUTTON",
+    width = mobile and 168 or 130, height = mobile and 36 or 28, top = TOP,
+    above = mobile and 60 or 28 })   -- the medallion stands out by 51 or 19 above the panel
+end
+local function BuildGathered(mobile)
+  gathered = UH.Anchor({ name = "UnrealHomefrontGatheredAnchor", mover = "homefront.gathering", key = "gathered",
+    label = "ANCHOR_GATHERED", width = mobile and 286 or 270, height = 100, top = mobile and 78 or 40,
+    head = mobile and 51 or 19, Visible = Alone })
 end
 
 local function Late()
@@ -63,6 +70,7 @@ local function Remind()
   if late == 0 then return end
   local days = (first.business.paidUntil - UH.Network.Now()) / 86400 + UH.Settings.business.graceDays
   Window.Say(string.format(L("REMINDER"), late, days))
+  UH.Sound.Play("refuse")
 end
 
 -- Once for a new character: where the first steps are written.
@@ -88,10 +96,14 @@ local function Losses()
   end
   local grace = UH.Settings.business.graceDays * 86400
   for key, paidUntil in pairs(owned) do
-    if not held[key] and (type(paidUntil) ~= "number" or now >= paidUntil + grace) then
+    local _, _, kind, place = string.find(key, "^(%a+):(.+)$")
+    -- Given up, here or on another device: nothing to say.
+    if not held[key] and kind and UH.Owner.GaveUp(place, kind) then
       owned[key] = nil
-      local _, _, kind, place = string.find(key, "^(%a+):(.+)$")
+    elseif not held[key] and (type(paidUntil) ~= "number" or now >= paidUntil + grace) then
+      owned[key] = nil
       if kind then Window.Say(string.format(L("LOST"), L(kind) .. " - " .. (Window.Kit.Place(place)))) end
+      UH.Sound.Play("failed")
     end
   end
 end
@@ -190,10 +202,10 @@ end
 local window
 local function BuildWindow(mobile)
   local Kit = Window.Kit
-  window = CreateFrame("Frame", "UnrealHomefrontGathered", UIParent)
+  window = CreateFrame("Button", "UnrealHomefrontGathered", gathered.frame)
   window:SetWidth(mobile and 286 or 270)
   window:SetHeight(100)
-  window:SetPoint("TOP", UIParent, "TOP", 0, mobile and -78 or -40)
+  gathered.Hold(window)
   Skin.Box(window, "Panel", Skin.PANEL)
   local medal, icon = mobile and 68 or 36, mobile and 44 or 23
   window.title = Window.Hud.Text(window, 20, -19, window:GetWidth() - 40, "CENTER", Kit.GOLD, "GameFontNormal")
@@ -206,6 +218,7 @@ local function BuildWindow(mobile)
   window.icon:ClearAllPoints()
   window.icon:SetPoint("CENTER", window.medal, "CENTER", 0, 0)
   window.gold, window.iron = Gauge(window, mobile), Gauge(window, mobile)
+  window:Hide()
 end
 
 local function ShowIronGauge(on)
@@ -227,7 +240,10 @@ local function Mined(core)
   return owned, limit, level, stock, allowed and not mining and owned >= limit and "full" or nil
 end
 
--- Returns what the button goes under, nil for nothing.
+-- Shown in the Edit Mode of unrealUI, to be placed and sized.
+local SAMPLE = { resource = "Gold", owned = 200, limit = 2000, left = 300, stock = 400 }
+
+-- Returns what the button goes under, nil for nothing, and the panel that is the top of it.
 local joined
 local function ShowGathered(core)
   local owned, limit, level, stock, reason = Mined(core)
@@ -245,9 +261,14 @@ local function ShowGathered(core)
   end
 
   local view = core and core.Gathering()
+  if gathered and Alone() and not (view and view.owned) and gathered.Editing() then view = SAMPLE end
+  if gathered then gathered.Refresh() end
   if view and view.owned then
     if not window then BuildWindow(core.Mobile()) end
-    window:Show()
+    if not window:IsShown() then
+      window:Show()
+      gathered.Attach()
+    end
     local _, kind = core.Site()
     kind = KINDS[kind] or window.kind or "mine"
     if kind ~= window.kind then
@@ -267,23 +288,32 @@ local function ShowGathered(core)
       y = Stack(window, window.iron, y + window.iron.gap + 3, false)
     end
     Tall(window, y + 13)
-    return window
+    gathered.Size(window:GetWidth(), y + 13)
+    return window, window
   end
   if window then window:Hide() end
-  return extension or core and core.CapturePanel() or nil
+  local panel = core and core.CapturePanel() or nil
+  return extension or panel, panel
 end
 
 -- What is gathered and the button, together.
 local function Show()
   local core = UH.Core()
-  local above = ShowGathered(core)
+  if not entry then
+    if not core or not UH.Preferences() then return end
+    BuildPlaces(core.Mobile())
+  end
+  if not gathered and Alone() then BuildGathered(core.Mobile()) end
+  local under, panel = ShowGathered(core)
   local text, page, target = Offered()
-  local shown = text ~= nil and not Window.Shown()
+  local editing = entry.Editing()
+  if editing and not text then text = L("HOMEFRONT") end
+  local shown = text ~= nil and (editing or not Window.Shown())
   if shown and not button then
     -- Larger under a finger. Width over height as in the picture.
     local width, height = 130, 28
     if core.Mobile() then width, height = 168, 36 end
-    button = CreateFrame("Button", "UnrealHomefrontEnter", UIParent)
+    button = CreateFrame("Button", "UnrealHomefrontEnter", entry.frame)
     button.least = width
     button:SetWidth(width)
     button:SetHeight(height)
@@ -292,7 +322,8 @@ local function Show()
     button.label = Window.Hud.Middle(button, 0, 0, "CENTER", Window.Kit.GOLD)
     button.label:ClearAllPoints()
     button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
-    button:SetScript("OnClick", function() Window.Open(button.page, button.target) end)
+    entry.Hold(button, function() Window.Open(button.page, button.target) end)
+    button:Hide()
   end
   if button then
     button.page, button.target = page, target
@@ -301,14 +332,18 @@ local function Show()
       Window.Kit.Label(button, text)
       -- A long text stretches the middle only: the two ends keep their shape.
       button:SetWidth(math.max(button.least, math.ceil(button.label:GetStringWidth() or 0) + 24))
+      entry.Size(button:GetWidth(), button:GetHeight())
     end
-    local top = nil
-    if shown and not above then top = UH.HeldBar.Clear(TOP, button:GetWidth(), button:GetHeight(), GAP) end
-    local move = shown and (above ~= under or top ~= from or not button:IsShown())
+    local appears = shown and not button:IsShown()
     Window.Kit.Shown(button, shown)
-    -- After it is shown: SetPoint on a hidden frame does not always take on this client.
-    if move then Place(above, top) end
+    if appears then entry.Attach() end
   end
+  local top = nil
+  if not under then
+    local ratio = entry.Ratio()
+    top = UH.HeldBar.Clear(TOP, entry.frame:GetWidth() * ratio, entry.frame:GetHeight() * ratio, GAP)
+  end
+  entry.Refresh(under, panel, top)
 end
 
 -- Warfront shows and hides its panel between two of our ticks: ours go with it, not up

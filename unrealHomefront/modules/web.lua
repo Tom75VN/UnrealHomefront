@@ -251,7 +251,10 @@ local function Join()
     return part
   end, Paste = function(text)
     local rest, taken = Web.Paste(text)
-    if taken == false then UH.Window.Chat(UH.L("SYNC_REFUSED")) end   -- Warfront tells the rest
+    if taken == false then   -- Warfront tells the rest
+      UH.Window.Chat(UH.L("SYNC_REFUSED"))
+      UH.Sound.Play("refuse")
+    end
     return rest
   end }) and true or nil
 end

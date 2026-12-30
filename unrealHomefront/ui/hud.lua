@@ -21,7 +21,8 @@ local MAX_JUMP = 120  -- and so is a longer jump
 
 -- Hold.Movable(frame) gives this move to another frame outside the window (ui/held.lua). The
 -- frame has Put(x, y), its new middle in the units of the screen, Save(x, y), the same as shares
--- of the screen, Glow(alpha), and Tap() when a tap does something.
+-- of the screen, Glow(alpha), Tap() when a tap does something, and Locked() when it may be held in
+-- place (ui/anchor.lua).
 local Hold = {}
 UH.Hold = Hold
 
@@ -226,7 +227,7 @@ local function Locked()
 end
 
 local function Down(frame)
-  if move or Locked() then return end
+  if move or Locked() or frame.Locked and frame.Locked() then return end
   local x, y = Cursor()
   if not x then return end
   press = { frame = frame, x = x, y = y, at = GetTime() }

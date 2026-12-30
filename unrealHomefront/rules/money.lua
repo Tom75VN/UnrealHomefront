@@ -20,6 +20,12 @@ function Money.Day(epoch)
   return floor(epoch / 86400)
 end
 
+-- The UTC day the week began, a Monday: day 0 was a Thursday.
+function Money.Monday(epoch)
+  local day = Money.Day(epoch)
+  return day - (day + 3) % 7
+end
+
 function Money.MintCap(population)
   return math.max(S.mintCapMinimum, Round.Whole(population * S.mintCapPerInhabitant))
 end

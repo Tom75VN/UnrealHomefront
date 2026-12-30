@@ -6,11 +6,15 @@ local Middle, Whole = Kit.Middle, Kit.Whole
 -- Trade between players: who buys, who sells, what is to be carried, what the character
 -- publishes, and above them the transport it carries. An entry opens its card: an order or a price
 -- (ui/deal.lua), a transport of the character's own (ui/haul.lua) or one to carry (ui/contract.lua).
+-- An order of its own opens on the page of its business (ui/order.lua), which comes back here.
 local HEAD, BAND = 36, 44       -- the head of the panel; the transport under way, when there is one
 local DEAL, ENTRY = 36, 44      -- a buyer or a seller; a transport, or an entry of the character's own
 local ACT = 96                  -- the button that ends a line
 local WIDE, LINE                -- a list and its bar; a line
 local MONEY, PRICE_END, UNITS_END   -- where the columns of a line end
+-- Among the buyers, which have one column more: the gain of the order in percent, its price,
+-- what the settlement pays, what it still buys.
+local GAIN_END, PAID_END, TOWN_END, BUYS_END
 local FROM, TAB = 176, 148          -- where the way of a transport starts; the width of a view
 -- Under the head, for buyers and sellers: 8 + 40 for the goods, then 24 for the heads; 48
 -- more for a second row of goods, three in each.
@@ -24,6 +28,8 @@ local function Measure()
   LINE = WIDE - 8 - Kit.SCROLL
   MONEY = LINE - 4 - ACT - 16   -- 4 from its edge, then 16 before the button
   PRICE_END, UNITS_END = MONEY - 130, MONEY - 240
+  GAIN_END = MONEY - 100
+  PAID_END, TOWN_END, BUYS_END = GAIN_END - 58, GAIN_END - 150, GAIN_END - 245
   OWN_ROOM = Kit.HEIGHT - HEAD - 8
   ROOM = OWN_ROOM - Kit.INFO - 8
   if Kit.Mobile() then
@@ -31,6 +37,9 @@ local function Measure()
     -- A longer screen spreads the columns.
     local share = Kit.WIDTH / 770
     PRICE_END, UNITS_END = MONEY - math.floor(130 * share), MONEY - math.floor(240 * share)
+    GAIN_END = MONEY - math.floor(100 * share)
+    PAID_END, TOWN_END = GAIN_END - math.floor(62 * share), GAIN_END - math.floor(162 * share)
+    BUYS_END = GAIN_END - math.floor(257 * share)
     FROM, TAB = math.floor(FROM * share), math.floor(TAB * share)
   end
 end
@@ -48,9 +57,20 @@ local selected   -- the entry shown, or nil for the list
 local values = {}
 
 local function Choose(item)
+  if item and item.type == "order" and item.owner == (UH.Core() and UH.Core().Me()) then
+    return Window.Open("businesses", { place = item.place, kind = item.business, order = item,
+      back = function() Window.Open("trade", { view = mode, still = true }) end })
+  end
+  UH.Sound.Page()
   selected, values = item, {}
   Window.note = nil
   Window.Refresh()
+end
+
+-- From a card to the list, or to the page it was opened from.
+local function Leave()
+  local back = selected and selected.back
+  if back then back() else Choose(nil) end
 end
 
 local function Money(cents)
@@ -88,13 +108,7 @@ end
 -- less than the settlement pays, it brings nothing.
 local function Status(item)
   local deal, state = Deal(item)
-  if item.type == "order" then
-    if not deal or deal.left < 1 then return L("ORDER_NONE"), Kit.GREY end
-    if not Trade.Open(deal, UH.Price.Unit(state.settlement, deal.resource)) then
-      return string.format(L("ORDER_WAITS"), Amount(deal.left, deal.resource), Money(deal.price)), Kit.GREY, true
-    end
-    return string.format(L("ORDER_AT"), Amount(deal.left, deal.resource), Money(deal.price)), Kit.WHITE
-  end
+  if item.type == "order" then return Window.Order.Status(deal, state.settlement) end
   if item.type == "offer" then
     if not deal or deal.price < 1 then return L("OFFER_NONE"), Kit.GREY end
     return string.format(L("OFFER_AT"), Money(deal.price),
@@ -173,12 +187,16 @@ local function Act(row, label, now)
   Kit.Main(row.act, now and not list.due)
 end
 
-local function FillDeal(row)
+local function FillDeal(row, kind)
   row.icon = Skin.Icon(row, nil, 12, -(DEAL - 24) / 2, 24)
   row.name = Middle(row, 48, -(DEAL / 2 - 7), "LEFT")
   row.owner = Middle(row, 48, -(DEAL / 2 + 8), "LEFT", nil, SMALL)
-  row.units = Middle(row, UNITS_END, -DEAL / 2, "RIGHT")
-  row.price = Middle(row, PRICE_END - Kit.OVER, -DEAL / 2, "RIGHT")
+  row.units = Middle(row, kind == "order" and BUYS_END or UNITS_END, -DEAL / 2, "RIGHT")
+  if kind == "order" then
+    row.town = Middle(row, TOWN_END - Kit.OVER, -DEAL / 2, "RIGHT")
+    row.gain = Middle(row, GAIN_END, -DEAL / 2, "RIGHT")
+  end
+  row.price = Middle(row, (kind == "order" and PAID_END or PRICE_END) - Kit.OVER, -DEAL / 2, "RIGHT")
   row.money = Middle(row, MONEY - Kit.OVER, -DEAL / 2, "RIGHT")
   row.yours = Middle(row, LINE - 4, -DEAL / 2, "RIGHT", Kit.IVORY)
   row.yours:SetText(L("YOURS"))
@@ -187,15 +205,24 @@ end
 -- Somebody who buys, or sells: how much, at which price, and what the character makes of it.
 -- An order of its own has nothing to sell to: no button, the line opens it.
 local function WriteDeal(row, item)
-  local here, now, money
+  local here, now, money = item.here, nil, nil
   if item.type == "order" then
-    here = UH.Market.Here() == item.place
     -- For what the character carries, once the tax is paid.
     local quote = Deals.QuoteDelivery(item.place, item.owner, item.business, item.slot, UH.Settings.ledger.maxUnits)
     now, money = here and quote ~= nil, quote and Crowns("+" .. Whole(quote.net))
     Act(row, "SELL", now)
+    -- To compare with the order: what the settlement of that business pays for one.
+    local town = UH.Market.State(item.place)
+    local closed = UH.Sale.Refusal(town, item.resource)
+    local unit = UH.Sale.Unit(town, item.resource)
+    row.town:SetText(closed and L("NOT_BUYING") or Crowns(string.format("%.2f", unit)))
+    -- The price is in hundredths of a Crown: divided by the unit, it is in percent of it.
+    local gain = not closed and math.floor(item.price / unit - 100 + 0.5)
+    row.gain:SetText(gain and string.format("(%+d%%)", gain) or "")
+    Kit.Color(row.gain, gain and gain > 0 and not item.waits and Kit.GREEN or Kit.GREY)
+    Kit.Fit(row.town, TOWN_END - BUYS_END - 8)
+    Kit.Color(row.town, closed and Kit.GREY or Kit.WHITE)
   else
-    here = UH.Owner.IsHere(item.place, item.business)
     now = here and Deals.QuoteBuy(item.place, item.owner, item.resource, 1) ~= nil
     -- For one unit sold again to the settlement that pays the most.
     local gain = list.where and list.best * (1 - UH.Settings.money.taxPercent / 100) - item.price / 100 or 0
@@ -207,6 +234,13 @@ local function WriteDeal(row, item)
   row.owner:SetText(item.owner .. (here and " - " .. L("YOU_HERE") or ""))
   Kit.Color(row.owner, here and Kit.GOLD or Kit.GREY)
   row.units:SetText(Whole(item.units))
+  if item.type == "order" then
+    -- A long name leaves out the kind of business, which its icon says already.
+    Kit.Fit(row.name, BUYS_END)   -- back to its full size before it is measured
+    local room = BUYS_END - 48 - (row.units:GetStringWidth() or 0) - 8
+    if (row.name:GetStringWidth() or 0) > room then row.name:SetText((Kit.Place(item.place))) end
+    Kit.Fit(row.name, room)
+  end
   row.price:SetText(Crowns(Money(item.price)))
   row.money:SetText(item.waits and L("WAITING") or money or item.own and "" or "-")
   for _, text in ipairs({ row.name, row.units, row.price }) do Kit.Color(text, item.waits and Kit.GREY or Kit.WHITE) end
@@ -223,16 +257,22 @@ local function FillHaul(row)
   row.from = Middle(row, FROM, -(ENTRY / 2 - 7), "LEFT")
   row.to = Middle(row, FROM, -(ENTRY / 2 + 8), "LEFT")
   row.reward = Middle(row, MONEY - Kit.OVER, -ENTRY / 2, "RIGHT", Kit.GREEN)
+  row.yours = Middle(row, LINE - 4, -ENTRY / 2, "RIGHT", Kit.IVORY)
+  row.yours:SetText(L("YOURS"))
 end
 
+-- A transport of its own has nothing to accept: no button, the line opens it.
 local function WriteHaul(row, item)
   Skin.Apply(row.icon, item.resource)
   row.name:SetText(Amount(item.units, item.resource))
   row.owner:SetText(item.owner)
   row.from:SetText(string.format(L("LOAD_AT"), At(item.business, item.place)))
   row.to:SetText(string.format(L("TO_PLACE"), Kit.Destination(item.to)))
-  row.reward:SetText(Crowns("+" .. Whole(item.reward)))
+  row.reward:SetText(Crowns((item.own and "" or "+") .. Whole(item.reward)))
+  Kit.Color(row.reward, item.own and Kit.WHITE or Kit.GREEN)   -- its owner pays it
   Act(row)
+  Kit.Shown(row.yours, item.own)
+  Kit.Shown(row.act, not item.own)
 end
 
 local function FillOwn(row)
@@ -274,13 +314,18 @@ local function BuildDeals(view, kind)
   end
   local heads = kind == "order" and { "HEAD_BUYER", "HEAD_UNITS", "HEAD_GET" } or { "HEAD_SELLER", "STOCK", "HEAD_RESALE" }
   Middle(view, 60, 12 - top, "LEFT", Kit.IVORY, SMALL):SetText(L(heads[1]))
-  for x, key in pairs({ [UNITS_END] = heads[2], [PRICE_END] = "PRICE", [MONEY] = heads[3] }) do
+  local columns = { [MONEY] = heads[3] }
+  columns[kind == "order" and BUYS_END or UNITS_END] = heads[2]
+  columns[kind == "order" and PAID_END or PRICE_END] = "PRICE"
+  if kind == "order" then columns[TOWN_END] = "HEAD_SETTLEMENT" end
+  for x, key in pairs(columns) do
     local head = Middle(view, 12 + x, 12 - top, "RIGHT", Kit.IVORY, SMALL)
     head:SetText(L(key))
-    if x == MONEY then Kit.Fit(head, MONEY - PRICE_END - 6) end
+    if x == MONEY then Kit.Fit(head, MONEY - (kind == "order" and GAIN_END or PRICE_END) - 6) end
+    if x == TOWN_END then Kit.Fit(head, TOWN_END - BUYS_END - 8) end
   end
   Kit.Line(view, 12, 1 - top, WIDE)
-  view.lines = Lines(view, top, DEAL, FillDeal, WriteDeal)
+  view.lines = Lines(view, top, DEAL, function(row) FillDeal(row, kind) end, WriteDeal)
 end
 
 -- The transport under way: what it is, where to go now, how long is left.
@@ -322,11 +367,14 @@ local function BuildList(view)
   list.go = Kit.Button(list, (Kit.WIDTH - 240) / 2, y - 34, 240, L("SEE_SETTLEMENTS"), function() Window.Open("prices") end, true, 34)
 end
 
--- What is offered, by view: the buyers, the character too, and the sellers by resource, the best
--- price first and what waits last; the transports, the best paid first. And how many of each.
+-- What is offered, by view: the buyers, the character too, and the sellers by resource, those
+-- marked "You are here" first, then the best price first and what waits last; the transports, the
+-- best paid first. And how many of each.
 local function Sorted()
   local found, count = { order = {}, offer = {}, haul = {} }, { order = 0, offer = 0, haul = 0 }
   for kind, goods in pairs(GOODS) do for _, name in ipairs(goods) do found[kind][name] = {} end end
+  local town, spots = UH.Market.Here(), {}
+  for _, spot in ipairs(UH.Owner.Here()) do spots[spot.place .. " " .. spot.kind] = true end
   for _, item in ipairs(Deals.Market(true)) do
     local deal, state = Deal(item)
     local into = found[item.type]
@@ -336,8 +384,10 @@ local function Sorted()
       into = into[item.resource]
       item.price = deal.price
       if item.type == "order" then
+        item.here = town == item.place
         item.units, item.waits = deal.left, not Trade.Open(deal, UH.Price.Unit(state.settlement, item.resource))
       else
+        item.here = spots[item.place .. " " .. item.business]
         item.units = Trade.Free(state, item.owner, item.resource, Stock(item, state))
       end
     end
@@ -348,6 +398,7 @@ local function Sorted()
   local function Sort(items, Before)
     for index, item in ipairs(items) do item.rank = index end
     table.sort(items, function(a, b)
+      if (a.here or false) ~= (b.here or false) then return a.here == true end
       if (a.waits or false) ~= (b.waits or false) then return not a.waits end
       local one, two = Before(a), Before(b)
       if one ~= two then return one < two end
@@ -406,9 +457,12 @@ end
 
 local function RefreshCells(view, kind, lists)
   for name, cell in pairs(view.cells) do
+    -- The best price, wherever it is in the list: the highest buyer, the lowest seller.
     local best, own
     for _, item in ipairs(lists[name]) do
-      if item.own then own = true elseif not best and not item.waits then best = item end
+      if item.own then own = true
+      elseif not item.waits and (not best or (kind == "order" and item.price > best.price)
+        or (kind == "offer" and item.price < best.price)) then best = item end
     end
     cell.best:SetText(best and Crowns(Money(best.price)) or "")
     cell.below:SetText(best and L("CARRIED") .. " " .. Whole(UH.Purse.Get(name) or 0)
@@ -477,7 +531,12 @@ local function RefreshCard()
     if own then text, color, waits = Status(item) end
     return Window.Deal.Refresh(item, values, own and { text = text, waits = waits } or nil)
   end
-  if own then return Window.Haul.Refresh(item, values, Name(item)) end
+  if own then
+    -- Its transport is the one of the destination chosen: not always the slot opened.
+    return Window.Haul.Refresh(item, values, function(number, resource)
+      return Name({ type = "haul", place = item.place, business = item.business, number = number, resource = resource })
+    end)
+  end
   return Window.Contract.Refresh(item)
 end
 
@@ -489,15 +548,16 @@ Window.Page({
     Measure()
     Window.Card.Measure()
     BuildList(view)
-    deal = Window.Deal.Build(view, function() Choose(nil) end)
-    haul = Window.Haul.Build(view, function() Choose(nil) end)
-    contract = Window.Contract.Build(view, function() Choose(nil) end, Choose)
+    deal = Window.Deal.Build(view, Leave)
+    haul = Window.Haul.Build(view, Leave)
+    contract = Window.Contract.Build(view, Leave, Choose)
   end,
   -- The goods advised follow what is carried when the window opens.
   Reset = function() wanted = {} end,
-  -- target: an entry, or { view } for one of the lists.
+  -- target: an entry, with back when it returns to another page, or { view, still } for one of the
+  -- lists, from its first line unless still.
   Open = function(target)
-    if target and target.view then mode, target, rewind = target.view, nil, true end
+    if target and target.view then mode, rewind, target = target.view, not target.still, nil end
     selected, values = target, {}
   end,
   Refresh = function()

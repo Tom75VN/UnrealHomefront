@@ -3,8 +3,9 @@ local L, Trade, Deals, Skin, Window = UH.L, UH.Trade, UH.Deals, UH.Skin, UH.Wind
 local Kit, Card = Window.Kit, Window.Card
 local Middle, Whole = Kit.Middle, Kit.Whole
 
--- One of the character's own transport orders, a card of the trade page: what to send and
--- where on the left, how much and for which reward on the right, then what it would bring.
+-- The character's own transport orders of one business, a card of the trade page: what to send and
+-- where on the left, how much and for which reward on the right, then what it would bring. It shows
+-- the transport published for the place chosen, or else a new one with the stock that is left.
 local Haul = {}
 Window.Haul = Haul
 
@@ -19,7 +20,8 @@ local SMALL = "GameFontHighlightSmall"
 
 local card, form, carried
 local current, chosen   -- the entry shown, and what the player has chosen for it
-local shown = {}        -- what the card shows now: resource, units, reward, to...
+local shown = {}        -- what the card shows now: resource, units, reward, to, slot...
+local sent = {}         -- by slot, the transports waiting or on their way: { haul, status }
 
 local function Crowns(value)
   return string.format(L("CROWNS_HELD"), Whole(value))
@@ -31,6 +33,45 @@ end
 
 local function Clamp(value, low, high)
   return math.max(low, math.min(high, value))
+end
+
+local function ReadSent()
+  sent = {}
+  for _, slot in ipairs(Trade.SLOTS) do
+    local haul = Deals.Get(current.place, current.owner, "haul" .. current.business .. slot)
+    local status = Trade.Haul(haul, UH.Network.Now())
+    if status ~= "closed" then sent[slot] = { haul = haul, status = status } end
+  end
+end
+
+-- The slot looked at first: the last one published here, or the one opened.
+local function First()
+  return chosen.slot or current.slot
+end
+
+-- The units of these goods already published for this place, waiting or on their way.
+local function Sending(resource, to)
+  local units = 0
+  for _, one in pairs(sent) do
+    if one.haul.resource == resource and one.haul.to == to then units = units + one.haul.units end
+  end
+  return units
+end
+
+-- The slot of the transport of these goods to this place, else a free one, or nil when all are
+-- used. One on its way is only shown when it is the one opened: another can follow it.
+local function Slot(resource, to)
+  local first, found, free = First(), nil, nil
+  for _, slot in ipairs(Trade.SLOTS) do
+    local one = sent[slot]
+    if not one then
+      if slot == first or not free then free = slot end
+    elseif one.haul.resource == resource and one.haul.to == to then
+      if slot == first then return slot end
+      if one.status ~= "carried" then found = found or slot end
+    end
+  end
+  return found or free
 end
 
 -- What a load would bring there now: the Crowns left after the tax and the quantity taken,
@@ -99,8 +140,8 @@ local function BuildForm()
   local x = 12 + LEFT + 16
   local side = Kit.View(form, x, 0, RIGHT, Kit.HEIGHT)
   form.side = side
-  form.units = Card.Number(side, 0, -TOP, RIGHT, Card.UNITS, Kept(function() return "units" .. shown.resource end))
-  form.reward = Card.Number(side, 0, -TOP - 96, RIGHT, Card.UNITS, Kept(function() return "reward" end))
+  form.units = Card.Number(side, 0, -TOP, RIGHT, Card.UNITS, Kept(function() return "units" .. shown.key end))
+  form.bonus = Card.Number(side, 0, -TOP - 96, RIGHT, Card.UNITS, Kept(function() return "bonus" .. shown.key end))
   -- On a phone the knob of the slider and the sentence below need more space: 112 high, 4 higher.
   if Kit.Mobile() then form.total = Kit.Total(side, 0, 116 - BOTTOM, RIGHT, nil, 112)
   else form.total = Kit.Total(side, 0, 120 - BOTTOM, RIGHT) end
@@ -142,15 +183,15 @@ local function Resource(own, haul)
   if not chosen.resource then
     chosen.resource = haul and haul.resource or current.resource
     for _, name in ipairs(chosen.resource and {} or names) do
-      local stock = Deals.Stock(own, current.slot, name)
+      local stock = Deals.Stock(own, First(), name)
       if not most or stock > most then chosen.resource, most = name, stock end
     end
   end
   return chosen.resource, names
 end
 
--- The place chosen, or a first one: a workshop or a forge of the character that lacks the
--- goods, else the settlement that pays the most for them.
+-- The place chosen, or a first one without a transport yet: a workshop or a forge of the character
+-- that lacks the goods, else the settlement that pays the most for them.
 local function Where(places, owned, resource, haul)
   local key = "to" .. resource
   local first = chosen[key] or haul and haul.resource == resource and haul.to
@@ -160,12 +201,18 @@ local function Where(places, owned, resource, haul)
       return id
     end
   end
-  if owned > 0 and Deals.QuoteLoad(current.owner, places[1], resource, 1) then
-    chosen[key] = places[1]
-  else
-    local _, best = Deals.BestPrice(resource)
-    chosen[key] = best or places[owned + 1] or places[1]
+  local _, best = Deals.BestPrice(resource)
+  local free
+  for index, id in ipairs(places) do
+    if Sending(resource, id) == 0 then
+      if index <= owned and Deals.QuoteLoad(current.owner, id, resource, 1) then
+        chosen[key] = id
+        return id
+      end
+      if index > owned and (id == best or not free) then free = id end
+    end
   end
+  chosen[key] = free or best or places[owned + 1] or places[1]
   return chosen[key]
 end
 
@@ -186,7 +233,8 @@ local function RefreshPlaces(places, resource, units, to)
     if id then
       local town, business = Trade.Where(id)
       local net, detail, problem = nets[index], nil, false
-      row.name:SetText(Kit.Destination(id))
+      local units = Sending(resource, id)   -- already published for this place
+      row.name:SetText(Kit.Destination(id) .. (units > 0 and "  " .. Skin.TextIcon("Transport") .. " " .. Whole(units) or ""))
       Skin.Apply(row.icon, business and Kit.ICONS[business] or "Settlements")
       if not net then
         detail, problem = Kit.Reason(reasons[index]), reasons[index] ~= "loading"
@@ -200,6 +248,7 @@ local function RefreshPlaces(places, resource, units, to)
       -- On the golden light grey is not read; why the place chosen takes nothing is said under the list too.
       Kit.Color(row.detail, id == to and Kit.IVORY or problem and Kit.ORANGE or Kit.GREY)
       row.value:SetText(net and not business and Crowns(net) or "")
+      Kit.Fit(row.name, row:GetWidth() - 64 - (row.value:GetStringWidth() or 0))
       Kit.Color(row.value, net == best and best > least and Kit.GREEN or Kit.WHITE)
       row.Mark(id == to and "Selected" or "Normal")
     end
@@ -215,7 +264,7 @@ local function RefreshResult(resource, units, reward, to, short)
   local loss = gain < reward
   form.total.Set(L(loss and "HAUL_LOSE" or business and "HAUL_SAVE" or "HAUL_KEEP"), Whole(math.abs(gain - reward)), loss)
   form.total.Explain(1, L(business and "HAUL_WORTH" or "HAUL_SALE"), Crowns(gain))
-  form.total.Explain(2, L("HAUL_COST"), Crowns(-reward))
+  form.total.Explain(2, string.format(L("HAUL_COST"), UH.Settings.transport.valuePercent), Crowns(-reward))
   local why, also, color = L("HAUL_NOW"), "", Kit.ORANGE
   if short then
     why, color = L("WHY_crowns"), Kit.RED
@@ -230,76 +279,120 @@ local function RefreshResult(resource, units, reward, to, short)
   form.actions.Say(also ~= "" and why .. " " .. also or why, color)
 end
 
-local function RefreshForm(own, haul)
-  local resource, names = Resource(own, haul)
+-- slot: nil when all the transports of the business are used; haul: what it holds, or nil.
+local function RefreshForm(own, resource, names, places, to, slot, haul)
   for index, button in ipairs(form.goods) do
     local name = #names > 1 and names[index]
     button.resource = name
     Kit.Shown(button, name)
     if name then
-      Kit.Label(button, Skin.TextIcon(name) .. " " .. string.format(L("IN_STOCK"), Whole(Deals.Stock(own, current.slot, name)), L(name)))
+      Kit.Label(button, Skin.TextIcon(name) .. " " .. string.format(L("IN_STOCK"), Whole(Deals.Stock(own, slot, name)), L(name)))
       Kit.Enabled(button, name ~= resource)
     end
   end
-  local stock = math.floor(Deals.Stock(own, current.slot, resource))
+  -- What the other transports leave, out of all it holds.
+  local stock, held = Deals.Stock(own, slot, resource), math.floor(own.business.stock[resource])
   Kit.Shown(form.onlyIcon, #names == 1)
   Skin.Apply(form.onlyIcon, resource)
-  form.only:SetText(#names == 1 and string.format(L("IN_STOCK"), Whole(stock), L(resource)) or "")
+  form.only:SetText(#names > 1 and "" or stock < held and string.format(L("STOCK_FREE"), Whole(stock), Whole(held), L(resource))
+    or string.format(L("IN_STOCK"), Whole(stock), L(resource)))
 
-  local places, owned = Deals.Destinations(resource)
-  local to = places[1] and Where(places, owned, resource, haul)
   local most, reason = math.min(stock, UH.Settings.transport.maxUnits), "empty"
   if not to then
     most, reason = 0, "loading"
+  elseif not slot then
+    most, reason = 0, "used"
   elseif most >= 1 and select(2, Trade.Where(to)) then
     -- A business takes no more than its room.
     local quote, why = Deals.QuoteLoad(current.owner, to, resource, most)
     most, reason = quote and quote.quantity or 0, why
   end
-  local same = haul and haul.resource == resource
+  -- What is changed on a published transport stays its own; a new one keeps its numbers from one
+  -- place to the next, to compare them.
+  local key = haul and slot or resource
   -- A part of the stock at first: what it carries is not for sale elsewhere.
-  local units = Clamp(chosen["units" .. resource] or same and haul.units or 100, 1, math.max(1, most))
+  local units = Clamp(chosen["units" .. key] or haul and haul.units or 100, 1, math.max(1, most))
   form.head:SetText(string.format(L("HAUL_FOR"), Amount(units, resource)))
   RefreshPlaces(places, resource, units, to)
 
   local ready, short = most >= 1, false
   Kit.Shown(form.side, ready)
   if not ready then form.actions.Say("", Kit.IVORY) end
-  form.none:SetText(ready and "" or Kit.Reason(reason))
-  form.noneMore:SetText(not ready and (reason == "empty" and L("HAUL_FILL") or reason ~= "loading" and L("HAUL_OTHER")) or "")
-  local reward = 0
+  local none, more = "", ""
+  if reason == "used" then none, more = string.format(L("HAUL_FULL"), #Trade.SLOTS), L("HAUL_FREE")
+  elseif reason == "empty" and held >= 1 then none, more = L("HAUL_TAKEN"), L("HAUL_FREE")
+  elseif not ready then
+    none, more = Kit.Reason(reason), reason == "empty" and L("HAUL_FILL") or reason ~= "loading" and L("HAUL_OTHER") or ""
+  end
+  form.none:SetText(ready and "" or none)
+  form.noneMore:SetText(ready and "" or more)
+  local reward, waiting = 0, false
   if ready then
-    local crowns, limit = UH.Purse.Get("Crowns") or 0, UH.Settings.transport.maxReward
-    -- It follows the quantity and the place until the player sets it.
-    reward = chosen.reward or same and haul.to == to and haul.reward
-      or math.min(Deals.Advised(current.place, to, resource, units), crowns)
-    reward = Clamp(reward, 1, limit)
+    local crowns = UH.Purse.Get("Crowns") or 0
+    local share = Deals.Share(current.owner, to, resource, units)
+    local limit = math.max(0, UH.Settings.transport.maxReward - share)
+    -- A published transport keeps its reward: its bonus is what that holds above the part of now.
+    local bonus = chosen["bonus" .. key]
+      or haul and math.max(0, haul.reward - Deals.Share(current.owner, haul.to, haul.resource, haul.units)) or 0
+    bonus = Clamp(bonus, 0, limit)
+    reward = Deals.Reward(share, bonus)
+    -- Untouched, it pays what was published, whatever the prices did since.
+    if not chosen["bonus" .. key] and haul and haul.units == units then reward = haul.reward end
     short = reward - (haul and haul.reward or 0) > crowns
+    -- Without the price of the settlement, the part is not known yet.
+    waiting = select(2, Quote(to, resource, units)) == "loading"
     form.units.Set(string.format(L("QTY"), Amount(units, resource)), units, 1, most)
-    form.reward.Set(string.format(L("REWARD_EACH"), Whole(reward)), reward, 1, limit)
+    form.bonus.Set(string.format(L("HAUL_BONUS"), Whole(bonus)), bonus, 0, limit)
     RefreshResult(resource, units, reward, to, short)
   end
-  shown.resource, shown.units, shown.reward, shown.to = resource, units, reward, to
+  shown.resource, shown.units, shown.reward, shown.to, shown.slot, shown.key = resource, units, reward, to, slot, key
 
-  local changed = not same or haul.units ~= units or haul.reward ~= reward or haul.to ~= to
-  form.actions.Set({ text = L(haul and "HAUL_CHANGE" or "PUBLISH"), run = ready and not short and changed and function()
-    local done, reason = Deals.Haul(current.place, current.slot, resource, units, reward, to)
+  -- Once done, what is published speaks for itself, and a new one starts afresh.
+  local function Forget()
+    for _, name in ipairs({ key, slot }) do chosen["units" .. name], chosen["bonus" .. name] = nil, nil end
+    chosen.slot = slot
+  end
+  local changed = not haul or haul.units ~= units or haul.reward ~= reward
+  form.actions.Set({ text = L(haul and "HAUL_CHANGE" or "PUBLISH"), run = ready and not short and not waiting and changed and function()
+    local done, reason = Deals.Haul(current.place, slot, resource, units, reward, to)
+    if done then Forget() end
     Card.Done(done, reason, L("PUBLISHED"))
   end or nil }, haul and { text = L("REMOVE"), run = function()
-    local done, reason = Deals.Haul(current.place, current.slot, resource, 0, 0, "")
+    local done, reason = Deals.Haul(current.place, slot, resource, 0, 0, "")
+    if done then Forget() end
     Card.Done(done, reason, L("REMOVED"))
   end } or nil)
 end
 
 -- choices: what the player has chosen for this entry, empty at first. Returns false when the
--- business is no longer there.
-function Haul.Refresh(item, choices, title)
+-- business is no longer there. Title(number, resource): the name of the card, number nil when all
+-- the transports are used.
+function Haul.Refresh(item, choices, Title)
   local own = UH.Owner.Get(item.place, item.business)
   if not own then return false end
   current, chosen = item, choices
-  if title then card.title:SetText(title) end
-  local haul = Deals.Get(item.place, item.owner, "haul" .. item.business .. item.slot)
-  local status = Trade.Haul(haul, UH.Network.Now())
+  ReadSent()
+  local first = sent[First()]
+  local resource, names = Resource(own, first and first.haul)
+  local places, owned = Deals.Destinations(resource)
+  -- A transport whose place is gone, as a workshop lost since, can still be seen and removed.
+  local known = {}
+  for _, id in ipairs(places) do known[id] = true end
+  for _, slot in ipairs(Trade.SLOTS) do
+    local haul = sent[slot] and sent[slot].haul
+    if haul and haul.resource == resource and not known[haul.to] then
+      known[haul.to] = true
+      places[#places + 1] = haul.to
+    end
+  end
+  local to = places[1] and Where(places, owned, resource, first and first.haul)
+  local slot = Slot(resource, to)
+  local haul, status = sent[slot or ""] and sent[slot].haul, sent[slot or ""] and sent[slot].status
+  if Title then
+    local number
+    for index, name in ipairs(Trade.SLOTS) do if name == slot then number = index end end
+    card.title:SetText(Title(number, resource))
+  end
   Kit.Shown(form, status ~= "carried")
   Kit.Shown(carried, status == "carried")
   Kit.Shown(card.state, status ~= "carried")
@@ -309,9 +402,8 @@ function Haul.Refresh(item, choices, title)
     carried.reward:SetText(string.format(L("REWARD_IS"), Whole(haul.reward)))
     return true
   end
-  if status == "closed" then haul = nil end
   card.state:SetText(haul and string.format(L("HAUL_OPEN"), Amount(haul.units, haul.resource), Kit.Destination(haul.to), Whole(haul.reward))
-    or L("HAUL_NEW"))
-  RefreshForm(own, haul)
+    or string.format(L("HAUL_NEW"), UH.Settings.transport.valuePercent))
+  RefreshForm(own, resource, names, places, to, slot, haul)
   return true
 end

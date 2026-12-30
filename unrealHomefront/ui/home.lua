@@ -74,7 +74,7 @@ local function BuildFigures(view)
     Skin.Icon(part, icon, edge, -(TOP - 24) / 2, 24)
     -- Three lines, 16 apart.
     local from = edge + 24 + (mobile and (x > 0 and 5 or 12) or 8)
-    part.room = width - from - (x + width >= Kit.WIDTH and 12 or 4)
+    part.from, part.room = from, width - from - (x + width >= Kit.WIDTH and 12 or 4)
     local name = Middle(part, from, -TOP / 2 + 16, "LEFT", Kit.IVORY, SMALL)
     name:SetText(L(label))
     Kit.Fit(name, part.room)
@@ -91,6 +91,11 @@ local function BuildFigures(view)
     local hunt = UH.Hunt.Current()
     Window.Open("prices", hunt and hunt.place or place)
   end)
+  -- A mission under way: its gauge takes the place of the value, above its settlement.
+  local part = figures.hunt
+  part.bar = Kit.Gauge(part, part.from, -(TOP - 16) / 2, part.room)
+  part.bar.gauge.loops = true   -- the next mission starts from 0
+  part.bar.text = Middle(part.bar, part.room / 2, -8, "CENTER", nil, SMALL)
   Figure("transport", "Transport", "TRANSPORT", Kit.WIDTH - x, function()
     Window.Open("trade", Deals.Mission() and { type = "mission" } or { view = "haul" })
   end)
@@ -107,7 +112,11 @@ local function BuildTown(view, page)
   page.choice = town.choice
   local function Open() if place then Window.Open("prices", place) end end
   Kit.Button(town, SIDE - 104, -5, 92, L("VIEW"), Open, false, 26)
-  town.picture = Kit.Picture(town, 12, -39, SIDE - 24, 84, Open)
+  local picture, link = Kit.Picture(town, 12, -39, SIDE - 24, 84, Open)
+  town.picture = picture
+  -- Its patron, at the lower right: 6 from the edges of the picture.
+  local over = Kit.View(link, 0, 0, SIDE - 24, 84)
+  town.patron, town.Plate = Middle(over, SIDE - 24 - 10 - Kit.OVER, -69, "RIGHT", Kit.GOLD, SMALL), Kit.Plate(over, SIDE - 24 - 6, -60, 18)
   local function Id() return place end
 
   -- Two figures drawn alike, each with its icon, its name and its number.
@@ -234,8 +243,12 @@ end
 
 local function RefreshHunt()
   local hunt, H = UH.Hunt.Current(), UH.Settings.hunt
+  local bar = figures.hunt.bar
+  Kit.Shown(bar, hunt)
   if hunt then
-    return Set(figures.hunt, hunt.kills .. " / " .. H.monsters, Kit.GOLD, (Kit.Place(hunt.place)))
+    bar.Set(hunt.kills / H.monsters, "BarNormal")
+    bar.text:SetText(hunt.kills .. " / " .. H.monsters)
+    return Set(figures.hunt, "", nil, (Kit.Place(hunt.place)), Kit.WHITE)
   end
   local left = math.max(0, H.perDay - (UH.Hunt.Today() or 0))
   Set(figures.hunt, Crowns("+" .. Whole(UH.Hunt.MOST)), left > 0 and Kit.GREEN or Kit.GREY, string.format(L("HUNTS_LEFT"), left))
@@ -301,6 +314,9 @@ local function RefreshTown()
   local state = place and UH.Market.State(place)
   local trend = state and UH.Market.Trend(state)
   town.choice.Refresh(place)
+  local patron = Window.Patron.Name(place)
+  town.patron:SetText(patron)
+  town.Plate(patron ~= "" and (town.patron:GetStringWidth() or 0) + 8 + Kit.OVER or 0)
   Skin.Cover(town.picture, UH.Textures[place] and place or Kit.FACTIONS[UH.Core().Faction()] or Kit.FACTIONS.A)
   town.population:SetText(state and Whole(state.population) .. " / " .. Whole(state.housing) or "-")
   Kit.SetPopulationTrend(town.trendIcon, trend)
@@ -320,7 +336,7 @@ local function RefreshTown()
   Kit.Shown(town.securityHelp, state)
   for resource, bar in pairs(town.reserves) do
     local days = state and UH.Settlement.Days(state, resource)
-    Kit.Level(bar, days and days / UH.Settings.settlement.fullHappinessDays or 0)
+    Kit.Level(bar, days and days / UH.Settings.settlement.limitDays[resource] or 0)
     bar.text:SetText(days and string.format(L("RESERVE_DAYS"), days) or "-")
   end
   RefreshNeeds(state)

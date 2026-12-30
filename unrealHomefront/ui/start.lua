@@ -199,6 +199,7 @@ UH.EverySecond(function()
   local step = Guide.Step() or Guide.STEPS + 1
   if told and step > told then
     picked = nil
+    UH.Sound.Play("success")
     Window.Chat(step > Guide.STEPS and L("START_END") or string.format(L("GUIDE_STEP"), step, Guide.STEPS, L("START_" .. step)))
     Window.Refresh()
   end

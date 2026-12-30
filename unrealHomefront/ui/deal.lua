@@ -1,20 +1,18 @@
 local UH = UnrealHomefront
-local L, Trade, Deals, Skin, Window = UH.L, UH.Trade, UH.Deals, UH.Skin, UH.Window
+local L, Trade, Deals, Window = UH.L, UH.Trade, UH.Deals, UH.Window
 local Kit, Card = Window.Kit, Window.Card
 local Whole, Crowns = Kit.Whole, Card.Crowns
 
--- An order or a price of the trade page, the character's own or another player's: where and for
--- how much on the left, how many and what it comes to on the right, then what can be done.
+-- Another player's order, or a price of the trade page, the character's own too: where and for how
+-- much on the left, how many and what it comes to on the right, then what can be done. An order of the
+-- character's own is on the page of its business (ui/order.lua).
 local Deal = {}
 Window.Deal = Deal
 
-local GOODS = { "Iron", "Wood", "Supplies" }
-
-local card, place, info, actions
+local card, place, actions
 local facts = {}
-local wide, tight = {}, {}          -- the three facts of a card without the box, and of an order with it
-local total, reserve                -- what it comes to; for an order of one's own, what is set aside
-local one, two                      -- one number in the middle; the goods, the units and the price
+local total                         -- what it comes to
+local one                           -- one number in the middle
 local current, chosen, status       -- the entry shown, what the player has chosen, its state in words
 
 local function Money(cents) return string.format("%.2f", cents / 100) end
@@ -39,10 +37,7 @@ function Deal.Build(view, back)
   local left, right = Card.Column(card, 1), Card.Column(card, 2)
   place = Card.Place(left)
   Kit.Line(left, 12, 8 - Card.FACTS, SIDE)
-  for list, high in pairs({ [wide] = Card.FACT, [tight] = false }) do
-    list.view = Kit.View(left, 0, 0, 12 + SIDE, Kit.HEIGHT)
-    for index = 1, 3 do list[index] = Card.Fact(list.view, index, high or nil) end
-  end
+  for index = 1, 3 do facts[index] = Card.Fact(left, index, Card.FACT) end
   -- In the middle of what is above the line: 48 + (160 - 80) / 2 = 88.
   local middle = -Card.TOP - math.floor((Card.FACTS - 8 - Card.TOP - 80) / 2)
   one = Kit.View(right, 0, 0, 12 + SIDE, Kit.HEIGHT)
@@ -52,32 +47,13 @@ function Deal.Build(view, back)
     one[kind].frame = frame
   end
   Kit.Line(one, 12, 8 - Card.FACTS, SIDE)
-  total = Card.Total(one, nil, nil, Card.FACT)
-  -- 48, the goods, 16, 80 for the units, 16, 80 for the price: 270; what is set aside from 280.
-  two = Kit.View(right, 0, 0, 12 + SIDE, Kit.HEIGHT)
-  two.goods = {}
-  local third = (SIDE - 2 * 8) / 3
-  for index, name in ipairs(GOODS) do
-    two.goods[name] = Kit.Choice(two, 12 + (index - 1) * (third + 8), Skin.TextIcon(name) .. " " .. L(name),
-      function() Change("resource", name) end, third, -Card.TOP, 30)
-  end
-  two.units = Card.Number(two, 12, -94, SIDE, Card.UNITS, function(value, slides) Change("units" .. two.resource, value, slides) end)
-  two.price = Card.Number(two, 12, -190, SIDE, Card.CENTS, function(value, slides) Change("price" .. two.resource, value, slides) end)
-  reserve = Card.Total(two, true)
-  info = Card.Info(card)
-  info:SetText(L("RETURNED"))
+  total = Card.Total(one, Card.FACT)
   actions = Card.Actions(card)
   return card
 end
 
--- One number to choose ("units" or "price"), or nil for the three things of an order.
+-- The number to choose: "units" or "price".
 local function Form(kind)
-  Kit.Shown(one, kind)
-  Kit.Shown(two, not kind)
-  Kit.Shown(info, not kind)
-  Kit.Shown(wide.view, kind)
-  Kit.Shown(tight.view, not kind)
-  facts = kind and wide or tight
   for _, name in ipairs({ "units", "price" }) do Kit.Shown(one[name].frame, name == kind) end
 end
 
@@ -110,38 +86,6 @@ local function Publish(deal, open, changed, refusal, run, remove)
     local done, reason = remove()
     Card.Done(done, reason, L("REMOVED"))
   end } or nil)
-end
-
--- One of the character's own orders of Iron, Wood or Supplies.
-function cards.ownorder(item)
-  local own = UH.Owner.Get(item.place, item.business)
-  if not own then return false end
-  local order, state = Deals.Get(item.place, item.owner, "order" .. item.business .. item.slot)
-  local open = order and order.left >= 1
-  local resource = chosen.resource or open and order.resource or item.resource or GOODS[1]
-  local public, same = UH.Price.Unit(state.settlement, resource), open and order.resource == resource
-  local room = Deals.Room(own, item.slot, resource)
-  Form(nil)
-  Where(item, UH.Market.Here() == item.place)
-  two.resource = resource
-  for name, button in pairs(two.goods) do Kit.Enabled(button, name ~= resource) end
-  facts[1].Set(Pays(public, item.place))
-  facts[2].Set("Businesses", L("ROOM_LEFT"), Amount(room, resource))
-  facts[3].Set(resource, L("STOCK"), Amount(own.business.stock[resource] or 0, resource))
-
-  local least, most = math.floor(public * 100) + 1, math.max(1, math.floor(room))
-  local highest = math.max(least, Trade.MaxPrice(UH.Network.Zone(item.place) or state.settlement.zone, resource))
-  local units = Chosen("units" .. resource, same and order.left or 100, 1, most)
-  local price = Chosen("price" .. resource, same and order.price or least + 9, least, highest)
-  two.units.Set(string.format(L("QTY"), Amount(units, resource)), units, 1, most)
-  two.price.Set(string.format(L("PRICE_EACH"), Money(price)), price, least, highest)
-  local cost = Trade.Total(units, price)
-  reserve.Set(L("SET_ASIDE"), room >= 1 and Whole(cost))
-  local short = cost - (open and Trade.Total(order.left, order.price) or 0) > (UH.Purse.Get("Crowns") or 0)
-  Publish(order, open, not same or order.left ~= units or order.price ~= price,
-    room < 1 and "storage" or short and "crowns" or nil,
-    function() return Deals.Order(item.place, item.business, item.slot, resource, units, price) end,
-    function() return Deals.Order(item.place, item.business, item.slot, resource, 0, 0) end)
 end
 
 -- The character's own price for what its mine, farm or forest holds.
@@ -245,7 +189,6 @@ end
 function Deal.Refresh(item, choices, state)
   current, chosen, status = item, choices, state
   if cards[(state and "own" or "") .. item.type](item) == false then return false end
-  card.title:SetText(item.number and string.format(L("SLOT_" .. item.type), item.number)
-    or string.format(L("ROW_" .. item.type), L(item.resource)))
+  card.title:SetText(string.format(L("ROW_" .. item.type), L(item.resource)))
   return true
 end

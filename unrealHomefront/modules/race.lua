@@ -6,11 +6,7 @@ local UH = UnrealHomefront
 local Race = {}
 UH.Race = Race
 
--- The UTC day the week began, a Monday: day 0 was a Thursday.
-local function Monday(now)
-  local day = UH.Money.Day(now)
-  return day - (day + 3) % 7
-end
+local Monday = UH.Money.Monday
 
 -- { A = { people, gained }, H = the same, left = seconds until the next week }, or nil while a
 -- settlement was never counted; then the settlement to count again, or nil.

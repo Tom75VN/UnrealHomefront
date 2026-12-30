@@ -9,7 +9,7 @@ UH.Journal = Journal
 
 -- By kind of line (rules/ledger.lua, rules/trade.lua). Left out: K, a character in the
 -- rankings; N, the second line of a hunt. X is no line of the ledger: see Late.
-local CATEGORY = { S = "sales", W = "sales", R = "sales", Y = "sales", O = "businesses", P = "businesses", T = "businesses", D = "businesses",
+local CATEGORY = { S = "sales", W = "sales", R = "sales", Y = "sales", C = "sales", O = "businesses", P = "businesses", T = "businesses", D = "businesses", U = "businesses",
   Q = "trade", V = "trade", F = "trade", M = "trade", H = "transports", A = "transports", L = "transports", G = "transports",
   E = "transports", B = "transports", X = "transports",
   Z = "hunts", I = "refugees" }
@@ -121,4 +121,53 @@ end
 -- Whether a sale of these lists was made by the carrier of a transport, for its owner.
 function Journal.Hauled(line)
   return known.hauled ~= nil and known.hauled[line] == true
+end
+
+-- What brought or cost Crowns in one business of the character: { { line, amount }, ... }, the
+-- latest first, and total. The same table until something changes there; nil while loading. A sale
+-- counts before its tax, and goods taken then sold by hand are no sale of the business.
+-- An old line does not tell everything: a week of upkeep is counted at its price for the
+-- businesses owned then that are still there, and a transport whose order is forgotten without
+-- its reward.
+function Journal.Earned(place, kind)
+  local lists, own = Journal.Lists(), UH.Owner.Get(place, kind)
+  if not lists or not own then return nil end
+  local me, key = own.business.author, place .. kind
+  known.earned = known.earned or {}
+  if known.earned[key] then return known.earned[key] end
+  local SOURCE, MAKER = UH.Trade.SOURCE, UH.Business.MAKER
+  local rewards, found = {}, { total = 0 }
+  local function Reward(line)
+    local published = rewards[line.slot .. line.resource .. line.since]
+    if published then return published end
+    local haul = UH.Deals.Get(place, me, "haul" .. kind .. line.slot)
+    return haul and haul.at == line.since and haul.resource == line.resource and haul.reward or 0
+  end
+  local function Weekly(stamp)
+    local count = 0
+    for _, other in ipairs(UH.Owner.List()) do if (other.business.since or 0) <= stamp then count = count + 1 end end
+    return UH.Business.Upkeep(kind, math.max(1, count))
+  end
+  for _, line in ipairs(lists.all) do
+    if line.kind == "H" and line.author == me and line.place == place then rewards[line.slot .. line.resource .. line.stamp] = line.reward end
+  end
+  for _, line in ipairs(lists.all) do
+    local amount
+    if line.place ~= place or line.stamp < (own.business.since or 0) then
+      amount = nil
+    elseif line.author == me then
+      if line.kind == "S" and MAKER[line.resource] == kind then amount = line.total end
+      if line.kind == "P" and line.business == kind then amount = -Weekly(line.stamp) end
+    elseif line.owner == me then
+      if line.kind == "M" and SOURCE[line.resource] == kind then amount = line.total end
+      if line.kind == "V" and line.business == kind then amount = -line.total end
+      if line.kind == "E" and SOURCE[line.resource] == kind then amount = line.total - Reward(line) end
+    end
+    if amount then
+      found[#found + 1] = { line = line, amount = amount }
+      found.total = found.total + amount
+    end
+  end
+  known.earned[key] = found
+  return found
 end

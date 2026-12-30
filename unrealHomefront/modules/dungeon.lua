@@ -77,6 +77,7 @@ UH.Kills.On(function(creature, trivial)
   if added < units and not full then
     full = true
     UH.Window.Say(string.format(L("GATHER_full"), L("Supplies")))
+    UH.Sound.Play("refuse")
   end
   if added < 1 and not last then return end
   local visit = Visit()

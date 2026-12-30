@@ -6,7 +6,7 @@
 ## Notes-ruRU: Общие ресурсы и сообщения Unreal Homefront и Warfront.
 ## Notes-zhCN: Unreal Homefront 与 Warfront 共用的资源和消息。
 ## Author: Tom
-## Version: 0.0.2
+## Version: 0.0.3
 ## SavedVariables: UnrealCoreDB
 
 core\init.lua

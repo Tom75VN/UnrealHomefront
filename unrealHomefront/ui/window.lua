@@ -292,6 +292,14 @@ function Kit.HappinessIcon(icon, percent)
   Skin.Apply(icon, percent < 33 and "HappinessSad" or percent < 67 and "HappinessNeutral" or "Happiness")
 end
 
+-- What a button does, with its sound. The end of a finger that slid the list is no touch (Kit.Scroll).
+local function Heard(click)
+  return click and function(button, ...)
+    if not (button.Slid and button.Slid()) then UH.Sound.Play("click") end
+    return click(button, ...)
+  end
+end
+
 -- The picture of a button follows the mouse. style.Normal, Hover, Pressed and
 -- Disabled name the pieces.
 local function Touch(button, face, style, click)
@@ -307,7 +315,7 @@ local function Touch(button, face, style, click)
   button:SetScript("OnMouseUp", function() button.down = nil Paint() end)
   -- Hidden under the mouse, it is never told that the mouse left.
   button:SetScript("OnHide", function() button.over, button.down = nil, nil Paint() end)
-  button:SetScript("OnClick", click)
+  button:SetScript("OnClick", Heard(click))
 end
 
 Kit.Touch = Touch
@@ -551,17 +559,18 @@ function Kit.Panel(parent, x, y, width, height, icon, title, banner)
 end
 
 -- The picture in the head of a panel made with a banner, inside its rim of 2 and down to its
--- line. Set(name, title) also darkens what is behind the title, as far as it goes.
+-- line. Set(name, title, reach) also darkens what is behind the title, as far as it goes, or up to
+-- reach, the right of a longer text under it.
 function Kit.Banner(panel, head)
   local wide, high = panel:GetWidth() - 4, head - 3
   local picture = Skin.Icon(panel, nil, 2, -2, wide, high, "BORDER")
   local words = Kit.View(panel, 2, -2, wide, high)
   Skin.Strip(panel, "BannerShade", high, "ARTWORK", words)
   local _, left = Kit.Axes(panel:GetWidth())
-  return function(name, title)
+  return function(name, title, reach)
     Skin.Cover(picture, name)
     panel.title:SetText(title)
-    words:SetWidth(math.min(wide, left + (panel.title:GetStringWidth() or 0) + 80))
+    words:SetWidth(math.min(wide, math.max(left + (panel.title:GetStringWidth() or 0), reach or 0) + 80))
   end
 end
 
@@ -686,6 +695,7 @@ function Kit.Slider(parent, x, y, width, change, done)
     if new == value then return end
     value = new
     Place()
+    UH.Sound.Play("tick")
     change(new)
   end
   local grip = Grip(slider, width, Kit.SLIDER, Follow, nil, done and function() done(value) end)
@@ -875,6 +885,7 @@ function Kit.Scroll(parent, x, y, width)
     local more = button.more or 0
     local one = { button = button, y = from - more, height = high + 2 * more }
     buttons[#buttons + 1] = one
+    button.Slid = list.Slid
     return one
   end
   function list.Reveal(from, high) Glide(math.max(from + high - height, math.min(from, target))) end
@@ -895,6 +906,8 @@ end
 local function SecurityBonus(level)
   return math.floor(UH.Security.Output(100, level) - 100 + 0.5)
 end
+
+Kit.SecurityBonus = SecurityBonus
 
 -- "Security of the zone: 50% (licences +25%)", for the character's faction.
 function Kit.Security(zone)
@@ -917,7 +930,7 @@ end
 -- A part of a panel to touch, with no picture of its own.
 function Kit.Link(parent, x, y, width, height, click)
   local link = Plain(parent, x, y, width, height)
-  link:SetScript("OnClick", click)
+  link:SetScript("OnClick", Heard(click))
   return link
 end
 
@@ -970,7 +983,7 @@ local function DescribeHunt(settlement, id)
   if reason == "loading" then return end
   if reason == "hunted" then return TooltipLine(L("WHY_hunted"), ORANGE) end
   -- Said from afar too: nobody walks there for nothing.
-  if settlement.treasury < UH.Hunt.MOST then return TooltipLine(L("WHY_bounty"), ORANGE) end
+  if settlement.treasury < UH.Hunt.SHARE then return TooltipLine(L("WHY_bounty"), ORANGE) end
   TooltipLine(reason == "away" and string.format(L("SECURE_GO"), (Kit.Place(id)), gain)
     or string.format(L("SECURE_MISSION"), gain), GOLD)
 end
@@ -1205,7 +1218,7 @@ function Kit.Span(seconds)
   return string.format(L("MINUTES"), minutes)
 end
 
--- "Banquet: 18h 20min" with its picture, or nil without a banquet. settlement: as Market.State gives it.
+-- "Feast: 18h 20min" with its picture, or nil without a feast. settlement: as Market.State gives it.
 function Kit.Party(settlement)
   local left = UH.Party.Left(settlement)
   return left and Skin.TextIcon(Kit.ICONS.tavern) .. " " .. string.format(L("PARTY_LEFT"), Kit.Span(left)) or nil
@@ -1285,6 +1298,8 @@ end
 --   sale: the quote pays the character, net after its tax: it stands out, instead of Result
 --   Confirm(quote) -> quote, or nil and why
 --   Done(quote) -> text
+--   first, least, most: the quantity it starts with, else the most, and its bounds; times: how
+--     many times larger the steps of the buttons are
 -- On a phone it is a sheet over the whole window, darkened: its buttons are large, and a touch
 -- beside it gives up, as for a list to choose from.
 local SHEET, SHEET_HIGH = 600, 282
@@ -1314,6 +1329,7 @@ function Kit.Chooser(parent, y)
   local box = mobile and panel.box or panel   -- what all of it is drawn on
   local chooser = { panel = panel }
   local job, quantity, quote
+  local least, most, times, steps = 1, UH.Settings.ledger.maxUnits, 1, {}
   local large = mobile and "GameFontNormalLarge" or nil
   panel.title = Kit.Middle(box, width / 2, mobile and -24 or -10, "CENTER", GOLD, large)
 
@@ -1333,11 +1349,11 @@ function Kit.Chooser(parent, y)
   if mobile then wide, top, high = (SHEET - 24 - 4 * 8) / 5, -44, 46 end
   local left = (width - 5 * wide - 4 * gap) / 2
   for index, step in ipairs(STEPS) do
-    Kit.Button(box, left + (index - (index > 2 and 0 or 1)) * (wide + gap), top, wide, (step > 0 and "+" or "") .. step, function()
-      if quote then Ask(math.max(1, quote.quantity + step)) end
+    steps[index] = Kit.Button(box, left + (index - (index > 2 and 0 or 1)) * (wide + gap), top, wide, "", function()
+      if quote then Ask(math.max(least, quote.quantity + step * times)) end
     end, false, high, large)
   end
-  Kit.Button(box, left + 2 * (wide + gap), top, wide, L("MAX"), function() Ask(UH.Settings.ledger.maxUnits) end, false, high, large)
+  Kit.Button(box, left + 2 * (wide + gap), top, wide, L("MAX"), function() Ask(most) end, false, high, large)
   -- While it slides, only the chooser is written again.
   panel.slider = Kit.Slider(box, left, mobile and -110 or -62, 5 * wide + 4 * gap, function(value)
     quantity = value
@@ -1353,6 +1369,7 @@ function Kit.Chooser(parent, y)
       Window.Say(current.Done(done))
     else
       Window.note = Kit.Reason(reason)
+      UH.Sound.Play("refuse")
     end
     Window.Refresh()
   end
@@ -1382,7 +1399,9 @@ function Kit.Chooser(parent, y)
 
   function chooser.Start(new)
     job = new
-    Ask(UH.Settings.ledger.maxUnits)
+    least, most, times = new.least or 1, new.most or UH.Settings.ledger.maxUnits, new.times or 1
+    for index, step in ipairs(STEPS) do Kit.Label(steps[index], (step > 0 and "+" or "") .. Kit.Whole(step * times)) end
+    Ask(new.first or most)
   end
   function chooser.Refresh(allowed)
     Kit.Shown(panel, job ~= nil and allowed)
@@ -1404,9 +1423,9 @@ function Kit.Chooser(parent, y)
       sale.total.Set(L("HEAD_GET"), quote and Kit.Whole(quote.net))
       sale.total.Explain(1, "", quote and string.format(L("DEPOSIT_TAX"), Kit.Whole(quote.tax)) or "")
     end
-    local most = job.Quote(UH.Settings.ledger.maxUnits)
-    Kit.Shown(panel.slider, most)
-    if most then panel.slider.Set(1, most.quantity, quote and quote.quantity or quantity) end
+    local largest = job.Quote(most)
+    Kit.Shown(panel.slider, largest)
+    if largest then panel.slider.Set(least, largest.quantity, quote and quote.quantity or quantity) end
   end
   panel:Hide()
   return chooser
@@ -1627,6 +1646,8 @@ local function Build()
   frame = CreateFrame("Frame", NAME, host)
   frame:SetFrameStrata("HIGH")
   frame:EnableMouse(true)
+  -- By its cross, Escape or its logo; not when the client hides everything, which leaves it shown.
+  frame:SetScript("OnHide", function() if not frame:IsShown() then UH.Sound.Play("page") end end)
   frame.mobile = mobile
   if mobile then Window.Phone.Build(frame, host.fit or 1) else BuildHouse() end
   -- Escape closes the frames named here.
@@ -1789,7 +1810,9 @@ function Window.Open(key, target)
   Window.note = nil
   Fit()
   frame:Show()
+  if not opening then UH.Sound.Page() end
   if opening then
+    UH.Sound.Play("page")
     UH.Connect()
     if frame.mobile then Window.Phone.HoldScreen() end
     Place()   -- once shown: a hidden frame does not always take its place

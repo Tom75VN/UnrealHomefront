@@ -137,9 +137,11 @@ end
 -- batch, share = the part of the hour gone, forge, workshop = { amount, or 0 with why
 -- and lacking (Settlement.Idle), stock and wait } }, if nobody sells anything meanwhile. nil
 -- while loading. The settlement is only computed at each full hour: stock is its product
--- shown in between, without what this hour uses, then one more at a time up to the stock
--- of the next hour. wait: about how many seconds until the Iron and Wood there are used, nil
--- when they give nothing more or the stock is full. To be shown only: prices and sales follow Market.State.
+-- shown in between, what is there plus one more at a time. What the inhabitants use and what
+-- becomes homes leave it at the full hour only, or a sale would not show; but near its limit
+-- there is room for all that is made. wait: about how many seconds until the Iron and Wood there
+-- are used, nil when they give nothing more or the stock is full. To be shown only: prices and
+-- sales follow Market.State.
 local batch = {}
 function Market.Production(id)
   local settlement = Market.State(id)
@@ -151,9 +153,10 @@ function Market.Production(id)
     local later = UH.Settlement.Advance(settlement, hour, active)
     for _, kind in ipairs(UH.Settlement.PUBLIC) do
       local product = UH.Settlement.PRODUCT[kind]
-      local one = { amount = later.made[product], made = later.made[product], later = later.stock[product] }
+      local one = { amount = later.made[product], made = later.made[product] }
+      one.later = math.min(settlement.stock[product] + one.made, UH.Price.Limit(settlement, product))
       one.last = math.floor(one.later + UH.Settlement.Possible(later, kind, active))
-      one.full = UH.Price.Limit(later, product) - one.later < 1
+      one.full = UH.Price.Limit(later, product) - later.stock[product] < 1
       if one.amount < 0.05 then
         one.amount = 0
         one.why, one.lacking = UH.Settlement.Idle(later, kind, active)
@@ -291,5 +294,6 @@ function Market.Sell(id, resource, shown, business, stock)
   UH.Purse.Gain("Crowns", quote.net, UH.L("FROM_SALE"))
   UH.Purse.OweTax(quote.carry)
   UH.Guide.Sold()
+  UH.Sound.Play("coins")
   return quote
 end

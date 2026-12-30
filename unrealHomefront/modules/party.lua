@@ -83,6 +83,7 @@ function Party.Sell(id, shown)
   UH.Purse.Gain("Crowns", quote.net, UH.L("FROM_SALE"))
   UH.Purse.OweTax(quote.carry)
   UH.Guide.Sold()
+  UH.Sound.Play("coins")
   Look(id)
   return quote
 end

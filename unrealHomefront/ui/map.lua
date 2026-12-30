@@ -23,7 +23,11 @@ local ICON = 21                      -- the size of Warfront's place pictures
 local GROWTH = { power = 0.3, max = 1.8 } -- of the icons on a zoomed map, as Warfront's
 local IRON = "Iron"                  -- a resource name: English has no text for it
 
-local holder, shownMap, width, height, places, revision
+local holder, shownMap, width, height, places, revision, spread
+-- unrealMap's marker layer, or nil: hidden while the map is moved or zoomed, then
+-- prepared off the screen before it comes back (Prepare). waiting: until then.
+local layer, waiting
+local desk                           -- the frame of the potentials, which stay on screen
 local pins = {}
 local sites = {}                     -- the pictures of the places, without Warfront
 local bars = {}                      -- [Warfront's entry] = our Iron bar
@@ -40,6 +44,7 @@ for _, tint in ipairs({ GREY, TINTS.A, TINTS.H }) do FADED[tint] = { tint[1], ti
 local SHAPED = { sites, pins }       -- a pin with an id and a tint has a shape
 local records = {}                   -- [place] = its strips, built once a session
 local strips = {}                    -- the textures, used again for any place
+local SHARE = 150                    -- of them placed in one frame while the map waits for them
 local ground                         -- under the icons of the map
 local stale, laid = true, {}         -- laid: the part of the map they were placed for
 
@@ -247,9 +252,66 @@ local function Visible()
   return left, top, right, bottom, zoom
 end
 
+-- The frame the map is seen through, which neither the zoom nor a drag moves, and the
+-- zoom, or nil without it. On the seamless map of unrealMap the view leaves the zone and
+-- the zoom goes below 1: Visible() stops at the edges of the zone.
+local function Glass()
+  local ui, addon = UnrealUI, unrealMap
+  local window = type(addon) == "table" and addon.MapWindow
+  local state, view
+  if type(ui) == "table" and ui.WorldMapZoomState and ui.WorldMapZoomView then
+    state, view = ui.WorldMapZoomState, ui.WorldMapZoomView
+  elseif type(window) == "table" and window.ZoomState and window.ZoomView then
+    state, view = window.ZoomState, window.ZoomView
+  end
+  if not state then return nil end
+  -- ZoomState never goes below 1, so that every addon keeps its icons inside the view.
+  if type(window) == "table" and window.ZoomScale then state = window.ZoomScale end
+  local ok, zoom = pcall(state)
+  if not ok or type(zoom) ~= "number" or zoom <= 0 then return nil end
+  local found, frame = pcall(view)
+  if not found or type(frame) ~= "table" or not frame.GetWidth then return nil end
+  return frame, zoom
+end
+
+-- The seamless map of unrealMap stays on one zone but draws the others around it, up to the
+-- whole world. map: as Shown gives it. What is on screen in shares of that zone, so past 0
+-- and 1, how large the map is drawn, below 1 too, and its other continent or not (both).
+-- nil on any other map.
+local function Seamless(map)
+  local addon = unrealMap
+  local window = type(addon) == "table" and addon.MapWindow
+  if not map or type(window) ~= "table" or not addon.GetSeamlessEnabled or not addon.GetActiveMap
+    or not window.AtlasFrame or not window.SeamlessWorld or not window.ZoomToCanvas or not window.ZoomScale then return nil end
+  local ok, seen = pcall(function()
+    local zone, scale = addon.GetActiveMap(), window.ZoomScale()
+    -- At exactly 1 unrealMap shows the zone alone.
+    if not zone or scale == 1 or not addon.GetSeamlessEnabled() or UH.Core().MapKey(zone) ~= map then return nil end
+    local seen = { zone = zone, scale = scale, both = window.SeamlessWorld() and true or false }
+    seen.left, seen.top = window.ZoomToCanvas(0, 0)
+    seen.right, seen.bottom = window.ZoomToCanvas(1, 1)
+    return seen
+  end)
+  return ok and seen or nil
+end
+
+-- A point of any zone, in percent, in shares of the zone the seamless map stays on.
+local function Around(seen, zone, x, y)
+  local map, host = UH.Maps[zone], UH.Maps[seen.zone]
+  if not map or not host or not seen.both and map[1] ~= host[1] then return nil end
+  local frame, size = unrealMap.MapWindow.AtlasFrame, unrealMap.MapWindow.zoomState
+  -- Of each zone: its corner on the map of the world, then its own units for one of it.
+  local ok, left, top, unitX, unitY = pcall(frame, seen.zone)
+  local found, west, north, ownX, ownY = pcall(frame, zone)
+  if not ok or not found then return nil end
+  return (west - left) * unitX / size.width + x / 100 * unitX / ownX,
+    (north - top) * unitY / size.height + y / 100 * unitY / ownY
+end
+
 -- The size of an icon on the canvas. On screen it grows with the zoom, but less
--- than the map.
+-- than the map; on a seamless map smaller than its zone, it keeps its size.
 local function Shrink(zoom)
+  if zoom < 1 then return 1 / zoom end
   return zoom > 1 and math.min(GROWTH.max, zoom ^ GROWTH.power) / zoom or 1
 end
 
@@ -451,23 +513,37 @@ local function Strip(index)
     strip = ground:CreateTexture(nil, "ARTWORK")
     strip:SetTexture(PROFILE)
     strips[index] = strip
+    strips.count = math.max(strips.count or 0, index) -- a record never on screen has none
   end
   return strip
 end
 
--- Nothing clips a zoomed map: each strip is cut to the part on screen.
-local function Lay(left, top, right, bottom)
-  local count = 0
+-- Nothing clips a zoomed map: each strip is cut to the part on screen. Each record keeps
+-- its texture, and only those cut otherwise than before are written. limit: how many at
+-- most; false when some are left for the next call.
+local function Lay(left, top, right, bottom, limit)
+  local slot, written = 0, 0
   for _, list in ipairs(SHAPED) do
     for _, pin in ipairs(list) do
       local tint = pin.tint
       for _, record in ipairs(pin.id and tint and records[pin.id] or {}) do
+        slot = slot + 1
+        local strip = strips[slot]
         local x1, x2 = math.max(record[1], left), math.min(record[3], right)
         local y1, y2 = math.max(record[2], top), math.min(record[4], bottom)
-        if x2 > x1 and y2 > y1 then
+        if x2 <= x1 or y2 <= y1 then
+          if strip and strip.record then
+            strip.record = nil
+            strip:Hide()
+          end
+        elseif not strip or strip.record ~= record or strip.tint ~= tint or strip.x1 ~= x1 or strip.x2 ~= x2
+            or strip.y1 ~= y1 or strip.y2 ~= y2 or strip.wide ~= width or strip.high ~= height then
+          if limit and written >= limit then return false end
+          written = written + 1
+          strip = strip or Strip(slot)
+          strip.record, strip.tint, strip.wide, strip.high = record, tint, width, height
+          strip.x1, strip.x2, strip.y1, strip.y2 = x1, x2, y1, y2
           local slope = (record[6] - record[5]) / (record[3] - record[1])
-          count = count + 1
-          local strip = Strip(count)
           strip:SetVertexColor(tint[1], tint[2], tint[3], tint[4] or 1)
           strip:SetTexCoord(record[5] + (x1 - record[1]) * slope, record[6] - (record[3] - x2) * slope, 0.25, 0.75)
           strip:ClearAllPoints()
@@ -479,7 +555,14 @@ local function Lay(left, top, right, bottom)
       end
     end
   end
-  for index = count + 1, table.getn(strips) do strips[index]:Hide() end
+  for index = slot + 1, strips.count or 0 do
+    local strip = strips[index]
+    if strip and strip.record then
+      strip.record = nil
+      strip:Hide()
+    end
+  end
+  return true
 end
 
 -- One place at a time, some milliseconds each. True once it has built one.
@@ -500,9 +583,8 @@ end
 local function Shapes(left, top, right, bottom)
   if Build() then stale = true end
   if not stale and laid[1] == left and laid[2] == top and laid[3] == right and laid[4] == bottom then return end
-  stale = false
+  stale = not Lay(left, top, right, bottom, waiting and SHARE or nil)
   laid[1], laid[2], laid[3], laid[4] = left, top, right, bottom
-  Lay(left, top, right, bottom)
 end
 
 -- Core gives no stock with Warfront: it shows its own places.
@@ -615,7 +697,7 @@ local function BuildHandle()
     handle:ClearAllPoints()
     handle:SetWidth(NATURE_WIDTH)
     handle:SetHeight(NATURE_HEIGHT)
-    handle:SetPoint("BOTTOMRIGHT", holder, "TOPLEFT", nature.atX, nature.atY)
+    handle:SetPoint("BOTTOMRIGHT", nature.on, nature.corner, nature.atX, nature.atY)
     handle:SetMovable(true)
     -- A first start and stop give it a fresh anchor on this client.
     handle:StartMoving()
@@ -630,10 +712,10 @@ local function BuildHandle()
 end
 
 local function BuildNature()
-  nature = CreateFrame("Button", nil, holder)
+  nature = CreateFrame("Button", nil, desk)
   nature:SetWidth(NATURE_WIDTH)
   nature:SetHeight(NATURE_HEIGHT)
-  nature:SetFrameLevel(holder:GetFrameLevel() + 5) -- above the icons of the map
+  nature:SetFrameLevel(desk:GetFrameLevel() + 5) -- above the icons of the map
   nature:EnableMouse(false)
   nature.back = Skin.Box(nature, "Panel", Skin.PANEL, "BORDER")
   for _, piece in ipairs(nature.back) do piece:SetVertexColor(1, 1, 1, NATURE_ALPHA) end
@@ -686,12 +768,20 @@ local function DrawNature(_, _, right, bottom, zoom)
     nature.handle:SetAllPoints(nature)
   end
   local x, y = Spot(drag and drag.x or nature.x, drag and drag.y or nature.y)
-  local atX, atY = right * width * zoom - x, y - bottom * height * zoom
-  if nature.zoom == zoom and nature.atX == atX and nature.atY == atY then return end
+  local on, corner, atX, atY = desk, "TOPLEFT", nil, nil
+  local glass, real = Glass()
+  if glass then
+    on, corner, zoom = glass, "BOTTOMRIGHT", real
+    -- On a phone it is wider than the map, with buttons on the sides.
+    atX, atY = -x - math.max(0, ((glass:GetWidth() or width) - width) / 2), y
+  else
+    atX, atY = right * width * zoom - x, y - bottom * height * zoom
+  end
+  if nature.zoom == zoom and nature.on == on and nature.atX == atX and nature.atY == atY then return end
   if nature.zoom ~= zoom then nature:SetScale(1 / zoom) end
-  nature.zoom, nature.atX, nature.atY = zoom, atX, atY
+  nature.zoom, nature.on, nature.corner, nature.atX, nature.atY = zoom, on, corner, atX, atY
   nature:ClearAllPoints()
-  nature:SetPoint("BOTTOMRIGHT", holder, "TOPLEFT", atX, atY)
+  nature:SetPoint("BOTTOMRIGHT", on, corner, atX, atY)
 end
 
 -- The map on screen: a zone, a continent by its number or 0 for the world. In an
@@ -747,30 +837,34 @@ local function Project(view, zone, x, y)
 end
 
 -- view: as View gives it. A settlement is too small for its area on a continent and on
--- the world, where Warfront has marks of its own.
-local function Place(view)
+-- the world, where Warfront has marks of its own. seen: as Seamless gives it; wide: Warfront
+-- draws that map as a continent, with a number of its campaign on a Stronghold.
+local function Place(view, seen, wide)
   local core, count, zone = UH.Core(), 0, type(view) == "string"
   if core and view and (zone or type(Warfront) ~= "table") then
     for _, id in ipairs(Sorted()) do
       local town = Town(id)
       local x, y = Project(view, town.map, town.x, town.y)
-      if x and not OnStronghold(town) then
+      local here, stronghold = zone and x ~= nil, OnStronghold(town)
+      if not x and seen then x, y = Around(seen, town.map, town.x, town.y) end
+      -- Warfront shows a Stronghold on the map of its zone only.
+      if x and not (stronghold and here and not wide) then
         count = count + 1
         local pin = Pin(count)
-        pin.id, pin.shape, pin.tint = id, town, zone and Tint(id) or nil
+        pin.id, pin.shape, pin.tint = id, town, here and not stronghold and Tint(id) or nil
         local left = town.faction == "A" and 0 or 0.5
         pin.icon:SetTexCoord(left, left + 0.5, 0, 0.5)
         pin.icon:SetVertexColor(1, 1, 1, Opacity(id))
         pin.x, pin.y = x, y
         -- Both factions may have one place of the same name: side by side, on one
         -- grey area.
-        local beside = 0
+        local beside = stronghold and wide and ICON or 0
         for other = 1, count - 1 do
           local near = Town(pins[other].id)
           if core.MapKey(near.map) == core.MapKey(town.map)
             and math.abs(near.x - town.x) < 1 and math.abs(near.y - town.y) < 1 then
             beside = beside + ICON
-            if zone then pins[other].tint, pin.tint = Tint(id, pins[other].id), nil end
+            if here then pins[other].tint, pin.tint = Tint(id, pins[other].id), nil end
           end
         end
         pin.beside, pin.zoom = beside, nil
@@ -830,21 +924,31 @@ end
 -- Any place of the kind in the zone will do: the map of the zone shows them all, the
 -- others only the nearest to the end, or they would hide each other. Once loaded, only
 -- where to deliver is left. The first mark is always the end, shown or not.
-local function PlaceRoute(view)
+-- seen: as Seamless gives it; its map shows them all until it is smaller than the zone.
+local function PlaceRoute(view, seen)
   local core, mission = UH.Core(), UH.Deals.Mission()
   view = core and mission and view or nil
   local loaded = mission and mission.loaded
-  if view == route.view and mission == route.mission and loaded == route.loaded and width == route.width
+  local every = type(view) == "string" and not (seen and seen.scale < 1)
+  if spread == route.spread and every == route.every and view == route.view and mission == route.mission and loaded == route.loaded and width == route.width
     and height == route.height then return end
   route.view, route.mission, route.loaded, route.width, route.height = view, mission, loaded, width, height
+  route.spread, route.every = spread, every
   for _, mark in ipairs(marks) do
     if mark.open then Hide(mark) end
     mark.x = nil
     mark:Hide()
   end
   if not view then return end
+  -- here: on the zone of the client itself.
+  local function Locate(zone, x, y)
+    local left, top = Project(view, zone, x, y)
+    if left or not seen then return left, top, left ~= nil end
+    left, top = Around(seen, zone, x, y)
+    return left, top, false
+  end
   local town = UH.World.settlements[(UH.Trade.Where(mission.to))]
-  local x, y = Project(view, town.map, town.x, town.y)
+  local x, y = Locate(town.map, town.x, town.y)
   if x then
     SetMark(1, nil, x, y)
   else
@@ -856,7 +960,7 @@ local function PlaceRoute(view)
   -- Tools and Materials are loaded in the settlement of their workshop or forge.
   local source = UH.World.settlements[mission.place]
   if source then
-    local left, top = Project(view, source.map, source.x, source.y)
+    local left, top = Locate(source.map, source.x, source.y)
     if left then SetMark(2, source.name, left, top) end
     return
   end
@@ -866,10 +970,10 @@ local function PlaceRoute(view)
   for _, site in pairs(core.Sites) do
     if KINDS[site.type] == kind and core.MapKey(site.map) == zone then
       local siteX, siteY = Middle(site.outline)
-      local left, top = Project(view, site.map, siteX * 100, siteY * 100)
+      local left, top, here = Locate(site.map, siteX * 100, siteY * 100)
       local west, north = UH.Market.Yards(UH.Maps[site.map], siteX * 100, siteY * 100)
       local far = (west - endWest) ^ 2 + (north - endNorth) ^ 2
-      if left and type(view) == "string" then
+      if here and every then
         count = count + 1
         SetMark(count, site.name, left, top)
       elseif left and (not best or far < best) then
@@ -994,6 +1098,7 @@ local function PlaceBadges(map)
     badge.x, badge.y, badge.area, badge.zoom = x, y, area, nil
     badge.aside = beside > 0 and beside + ASIDE or -ASIDE
     badge.target, badge.pin, badge.Describe = { page = page, what = what }, pin, Describe
+    badge.town = pin ~= nil and page == "prices"
     local side = beside > 0 and "RIGHT" or "LEFT"
     badge.hit:ClearAllPoints()
     badge.hit:SetPoint(side, badge, side, 0, -RAISED)
@@ -1030,8 +1135,12 @@ local function PlaceBadges(map)
   end
 end
 
-local function DrawBadges(left, top, right, bottom, zoom)
+local function DrawBadges(seen)
+  local west, north, east, south, closer = Visible()
   for _, badge in ipairs(badges) do
+    local left, top, right, bottom, zoom = west, north, east, south, closer
+    -- With the icon of its settlement.
+    if seen and badge.town then left, top, right, bottom, zoom = seen.left, seen.top, seen.right, seen.bottom, seen.scale end
     local shown = badge.x and badge.x >= left and badge.x <= right and badge.y >= top and badge.y <= bottom
     if shown and badge.area then
       local entry = places and places.groups and places.groups[badge.area]
@@ -1099,7 +1208,7 @@ end
 
 local function Update()
   Join()
-  local canvas = holder:GetParent()
+  local canvas = WorldMapButton
   local hidden = Hidden()
   local map = not hidden and Shown() or nil
   local view = not hidden and View(map) or nil
@@ -1108,22 +1217,30 @@ local function Update()
   -- Warfront counts the changes of its places: a new campaign may take some out.
   local count = warfront and warfront.revision
   local changed = Owned()
-  if view ~= shownMap or wide ~= width or high ~= height or warfront ~= places or count ~= revision then
-    shownMap, width, height, places, revision = view, wide, high, warfront, count
+  local seen = Seamless(map)
+  local far = seen and warfront and warfront.view and warfront.view.wide and true or false
+  local around = seen and (seen.both and "both" or "one") .. (far and " far" or "") or nil
+  if view ~= shownMap or wide ~= width or high ~= height or warfront ~= places or count ~= revision or around ~= spread then
+    shownMap, width, height, places, revision, spread = view, wide, high, warfront, count, around
     for _, pin in ipairs(pins) do if pin.open then Hide(pin) end end
     for _, pin in ipairs(sites) do if pin.open then Hide(pin) end end
-    Place(view)
+    Place(view, seen, far)
     PlaceSites(map)
     PlaceNature(map)
     changed = true
   end
   if changed then PlaceBadges(map) end
-  PlaceRoute(view)
+  PlaceRoute(view, seen)
   local left, top, right, bottom, zoom = Visible()
-  DrawPins(left, top, right, bottom, zoom)
+  if seen then
+    DrawPins(seen.left, seen.top, seen.right, seen.bottom, seen.scale)
+    DrawRoute(seen.left, seen.top, seen.right, seen.bottom, seen.scale)
+  else
+    DrawPins(left, top, right, bottom, zoom)
+    DrawRoute(left, top, right, bottom, zoom)
+  end
   DrawSites(left, top, right, bottom, zoom)
-  DrawBadges(left, top, right, bottom, zoom)
-  DrawRoute(left, top, right, bottom, zoom)
+  DrawBadges(seen)
   Shapes(left, top, right, bottom)
   Mines(not hidden and places or nil)
   OwnNature()
@@ -1138,34 +1255,80 @@ local function Register()
   map:AddTooltipSection("UnrealHomefront", Section)
 end
 
+local function Close()
+  for _, list in ipairs({ pins, sites, marks }) do
+    for _, pin in ipairs(list) do if pin.open then Hide(pin) end end
+  end
+end
+
+-- The map rests: everything is put in place off the screen, some of it at each frame.
+-- True once it is ready to be seen.
+local function Prepare(first)
+  waiting, last = true, GetTime()
+  if first then Update() else Shapes(Visible()) end
+  if stale then return false end
+  waiting = nil
+  return true
+end
+
+-- Said once, not at every frame.
+local failed = false
+local function Guarded(work, ...)
+  if failed then return true end
+  local ok, result = pcall(work, ...)
+  if ok then return result end
+  failed, waiting = true, nil
+  UH.errors[#UH.errors + 1] = "map: " .. tostring(result)
+  return true
+end
+
+-- After the other addons: the signs look at the places of Warfront.
+local HOOKS = {
+  last = true,
+  hide = function()
+    waiting = true
+    Guarded(Close)
+  end,
+  prepare = function(first) return Guarded(Prepare, first) end,
+  closed = function() waiting, last = nil, nil end,
+}
+
+local function Layer()
+  local window = type(unrealMap) == "table" and unrealMap.MapWindow
+  if type(window) ~= "table" or type(window.MarkerLayer) ~= "function" then return nil end
+  local ok, frame = pcall(window.MarkerLayer, "unrealHomefront", HOOKS)
+  return ok and frame or nil
+end
+
 -- A child of the map runs only while the map is on screen.
 UH.EverySecond(function()
   Register()
   if holder or not WorldMapButton then return end
-  ground = CreateFrame("Frame", nil, WorldMapButton)
-  ground:SetAllPoints(WorldMapButton)
-  ground:SetFrameLevel((WorldMapButton:GetFrameLevel() or 0) + 1)
-  holder = CreateFrame("Frame", nil, WorldMapButton)
-  holder:SetAllPoints(WorldMapButton)
+  layer = Layer()
+  local canvas = layer or WorldMapButton
+  local level = WorldMapButton:GetFrameLevel() or 0
+  ground = CreateFrame("Frame", nil, canvas)
+  ground:SetAllPoints(canvas)
+  ground:SetFrameLevel(level + 1)
+  holder = CreateFrame("Frame", nil, canvas)
+  holder:SetAllPoints(canvas)
   -- Above the icons other addons put on the map.
-  holder:SetFrameLevel((WorldMapButton:GetFrameLevel() or 0) + 130)
-  local failed = false
+  holder:SetFrameLevel(level + 130)
+  desk = holder
+  if layer then
+    desk = CreateFrame("Frame", nil, WorldMapButton)
+    desk:SetAllPoints(WorldMapButton)
+    desk:SetFrameLevel(level + 130)
+  end
   local function Work()
     local now = GetTime()
-    if not last or now - last >= 0.2 or now < last then
+    -- The layer waits: Prepare does it.
+    if not waiting and (not last or now - last >= 0.2 or now < last) then
       last = now
       Update()
     end
     -- At every frame, or it would shake while the map moves.
     if nature and nature:IsVisible() then DrawNature(Visible()) end
   end
-  holder:SetScript("OnUpdate", function()
-    if failed then return end
-    local ok, err = pcall(Work)
-    -- Said once, not at every frame.
-    if not ok then
-      failed = true
-      UH.errors[#UH.errors + 1] = "map: " .. tostring(err)
-    end
-  end)
+  desk:SetScript("OnUpdate", function() Guarded(Work) end)
 end)

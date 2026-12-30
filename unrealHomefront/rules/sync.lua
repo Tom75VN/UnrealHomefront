@@ -151,8 +151,9 @@ function Sync.New(world, saved, random)
   local agreed = saved.agreed
   if type(agreed) ~= "table" or type(agreed.at) ~= "number" or type(agreed.correction) ~= "number"
     or type(agreed.players) ~= "table" then saved.agreed = nil end
-  self.opening = 0
-  for _, town in pairs(world.settlements) do self.opening = math.max(self.opening, town.opening) end
+  local first                      -- the first day of all: a settlement may open long after it
+  for _, town in pairs(world.settlements) do first = math.min(first or town.opening, town.opening) end
+  self.opening = first or 0
   self:Use(Ledger.Load(world, saved.ledger))
   return self
 end

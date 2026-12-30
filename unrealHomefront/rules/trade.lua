@@ -1,6 +1,6 @@
 local UH = UnrealHomefront
 local S = UH.Settings
-local Business, Security = UH.Business, UH.Security
+local Business, Security, Patron = UH.Business, UH.Security, UH.Patron
 
 -- Trade between players (GDD 10): purchase orders of workshops and forges, sale
 -- offers and transport orders of every business. The ledger keeps them as "deals" of
@@ -17,6 +17,8 @@ local Business, Security = UH.Business, UH.Security
 --                              faction is a side (Trade.Side)
 --   guard                      { level }: the security of a zone (GDD 4); its owner is
 --                              the faction, "A" or "H"
+--   gift                       { given, at, before, beforeAt }: the Crowns given to a
+--                              settlement in two weeks (rules/patron.lua)
 -- price is in hundredths of a Crown and at is the date of the owner's last
 -- publication. A closed deal is kept, so that an older copy never brings it back.
 -- lastPrice, for the resource last in an order, is the price published before this
@@ -56,6 +58,7 @@ local FIELDS = {
   haul = { "resource", "units", "reward", "done", "at", "deadline", "to", "carrier", "barred" },
   score = { "score", "fortune", "faction", "at" },
   guard = { "level" },
+  gift = { "given", "at", "before", "beforeAt" },
 }
 -- A third name would not fit in one message: barred is only a hash.
 local TEXT = { resource = true, last = true, to = true, carrier = true, faction = true }
@@ -83,7 +86,8 @@ for index = 1, S.market.perBusiness do
 end
 Trade.SLOTS = SLOTS
 
-local TAGS = { account = { type = "account" }, score = { type = "score" }, guard = { type = "guard" } }
+local TAGS = { account = { type = "account" }, score = { type = "score" }, guard = { type = "guard" },
+  gift = { type = "gift" } }
 for _, slot in ipairs(SLOTS) do
   for _, business in ipairs({ "workshop", "forge" }) do
     TAGS["order" .. business .. slot] = { type = "order", business = business, slot = slot }
@@ -109,6 +113,12 @@ function Trade.MaxPrice(zone, resource)
     base = UH.Price.Base({ zone = zone }, resource)
   end
   return math.floor(base * S.market.maxPriceTimes * 100)
+end
+
+-- The lowest price to publish an order at, in hundredths of a Crown: well above what the settlement
+-- pays for one unit now (public, in Crowns). Only its owner checks it: public then moves.
+function Trade.MinPrice(public)
+  return math.ceil(public * (100 + S.market.orderAbovePercent) - 0.000001)
 end
 
 -- What a quantity is paid, rounded down like every sale.
@@ -141,6 +151,14 @@ end
 
 function Trade.Deal(state, owner, tag)
   return state.deals[owner .. "," .. tag]
+end
+
+-- Whether a carrier is on its way for this business: it cannot be given up then.
+function Trade.Carrying(state, owner, business, now)
+  for _, slot in ipairs(SLOTS) do
+    if Trade.Haul(Trade.Deal(state, owner, "haul" .. business .. slot), now) == "carried" then return true end
+  end
+  return false
 end
 
 -- Whole units of a licence that are not set aside for a transport.
@@ -234,7 +252,8 @@ function Trade.Read(day, parts, zone)
   if deal.type == "order" and not ORDERED[deal.resource]
       or deal.type == "haul" and SOURCE[deal.resource] ~= deal.business
       or deal.type == "score" and (not SIDES[deal.faction] or deal.score > MOST or deal.fortune > MOST)
-      or deal.type == "guard" and (not FACTION[author] or deal.level > Security.FULL) then return nil end
+      or deal.type == "guard" and (not FACTION[author] or deal.level > Security.FULL)
+      or deal.type == "gift" and not Patron.Possible(deal, day) then return nil end
   if not string.find(parts[#parts], "^%d+$") or #parts[#parts] > 9 then return nil end
   deal.count = tonumber(parts[#parts])
   local latest = (day + 1) * 86400
@@ -284,6 +303,7 @@ Trade.LINES = {
   -- A finished hunting mission is two lines, since each place is computed alone:
   Z = { "faction" },                                          -- one more in this zone
   N = { "units" },                                            -- what the settlement pays: monsters not grey
+  C = { "total" },                                            -- Crowns given to the settlement, destroyed
 }
 
 -- Whether goods can be carried there: a workshop or a forge only takes what it works with.
@@ -300,6 +320,7 @@ function Trade.Possible(world, line)
   end
   if kind == "Z" then return world.zones[line.place] ~= nil and FACTION[line.faction] ~= nil end
   if kind == "N" then return town ~= nil and line.units >= 1 and line.units <= S.hunt.monsters end
+  if kind == "C" then return town ~= nil and line.total >= S.patron.minimum and line.total <= MOST end
   local zone = town and town.zone or world.zones[line.place]
   if kind == "Q" or kind == "V" then
     if not town or line.business ~= "workshop" and line.business ~= "forge" or not SLOT[line.slot]
@@ -496,6 +517,11 @@ end
 function apply.N(state, line)
   if not daily(state, line) then return end
   state.settlement.treasury = state.settlement.treasury - line.units * S.hunt.crowns
+end
+
+function apply.C(state, line)
+  Patron.Give(deal(state, line.author, "gift"), line.total, line.stamp)
+  state.gifts = state.gifts + line.total
 end
 
 function Trade.Apply(state, line)

@@ -18,11 +18,11 @@ function UH.StatusLines()
     Line("capture bonus: %d places in the last campaign, %d CR", UH.Capture.Count())
     local crowns, days = UH.Network.Crowns()
     if crowns then
-      local made, gone = crowns.gold + crowns.injection, crowns.tax + crowns.purchases + crowns.upkeep
+      local made, gone = crowns.gold + crowns.injection, crowns.tax + crowns.purchases + crowns.upkeep + crowns.gifts
       Line("Crowns made in %.1f days, without captures: %.0f (Gold %.0f, help to settlements %.0f)", days, made, crowns.gold,
         crowns.injection)
-      Line("Crowns destroyed: %.0f, %.0f%% (tax %.0f, businesses %.0f, upkeep %.0f)", gone, made > 0 and gone * 100 / made or 0,
-        crowns.tax, crowns.purchases, crowns.upkeep)
+      Line("Crowns destroyed: %.0f, %.0f%% (tax %.0f, businesses %.0f, upkeep %.0f, gifts %.0f)", gone, made > 0 and gone * 100 / made or 0,
+        crowns.tax, crowns.purchases, crowns.upkeep, crowns.gifts)
     end
     local id, kind = core.Site()
     if kind == "GOLD_MINE" then

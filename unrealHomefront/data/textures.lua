@@ -112,6 +112,7 @@ UH.Textures = {
   -- The light behind a line of a list: which state takes which is LIGHTS in ui/window.lua.
   LightHover = { page = "UHRows", x = 4, y = 4, w = 240, h = 64, capX = 8, capY = 8 },
   LightSelected = { page = "UHRows", x = 260, y = 4, w = 240, h = 64, capX = 8, capY = 8 },
+  ProductLight = { page = "UHRows", x = 272, y = 12, w = 224, h = 48 },   -- the inside of LightSelected, without its edge
   LightPending = { page = "UHRows", x = 4, y = 84, w = 240, h = 64, capX = 8, capY = 8 },
   LightAlert = { page = "UHRows", x = 260, y = 84, w = 240, h = 64, capX = 8, capY = 8 },
   -- The same in the rankings: the first three, and the player.

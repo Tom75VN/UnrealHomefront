@@ -1,7 +1,7 @@
 UnrealCore = UnrealCore or {}
 local Core = UnrealCore
 
-Core.version = "0.0.2"
+Core.version = "0.0.3"
 -- Raised when an addon needs a function an older Core lacks. Functions already
 -- published keep their meaning: a newer Core always serves an older addon.
 Core.api = 15

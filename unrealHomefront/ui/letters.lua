@@ -100,5 +100,12 @@ function Kit.Letters(parent, x, y, width, high, align, font, shadow)
     if plain then plain:SetText(signs and "" or text) end
     if not signs then line.wide = plain:GetStringWidth() or 0 end
   end
+
+  -- Another width for the line, when something else comes to stand beside it.
+  function line:Room(room)
+    if room == width then return end
+    width, placed = room, false
+    if line.text then line:SetText(line.text) end
+  end
   return line
 end

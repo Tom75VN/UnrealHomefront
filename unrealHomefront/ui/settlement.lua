@@ -28,7 +28,7 @@ local FEWER = 6
 local list, town, chooser
 local mode, page = "cards", 1
 local selected   -- the settlement shown, or nil for the list
-local part = "stock"   -- of the settlement shown: its stocks and prices, "production", "private" or "tavern"
+local part = "stock"   -- of the settlement shown: its stocks and prices, "production", "private", "tavern" or "patron"
 -- Who buys one resource: the businesses scroll, then the settlement itself, always seen. Above
 -- them three choices and the heads: 36 + 8 + 40 + 24 = 108. What is left for the businesses:
 -- 108 + 168 + 32 = 308, 8, a box of 24, 8, and the mission board at 348. While a sale is
@@ -63,6 +63,7 @@ local SOLD_PUBLIC = { "Iron", "Wood", "Gold" }   -- what the public businesses b
 local wanted = "Iron"
 
 local function Choose(id)
+  UH.Sound.Page()
   selected, part = id, "stock"
   chooser.Stop()
   Window.note = nil
@@ -88,7 +89,8 @@ local function BuildCard(view, index)
     function(self) Choose(self.id) end)
   card.name = Kit.Letters(card, 12, -13, width - 24, 11, "LEFT", nil, true)
   card.zone = Middle(card, 12, -36, "LEFT", Kit.IVORY, SMALL)
-  card.party, card.Plate = Middle(card, width - 12 - Kit.OVER, -36, "RIGHT", Kit.GOLD, SMALL), Kit.Plate(card, width - 8 - Kit.OVER, -27, 18)
+  -- Top right, on the line of the name: 6 from the edges of the picture.
+  card.party, card.Plate = Middle(card, width - 12 - Kit.OVER, -19, "RIGHT", Kit.GOLD, SMALL), Kit.Plate(card, width - 8 - Kit.OVER, -10, 18)
   -- A thread of gold above the figures, lost on the right.
   local thread = Skin.Icon(card, nil, 12, -56, width - 24, 1, "OVERLAY")
   thread:SetTexture("Interface\\Buttons\\WHITE8X8")
@@ -203,6 +205,7 @@ end
 local function Show(name)
   part = name
   town.parts.private.list.Top()
+  town.parts.patron.list.Top()
   chooser.Stop()
   Window.note = nil
 end
@@ -258,7 +261,10 @@ local function StockBar(parent, x, y, width, left)
   bar.text = Kit.Middle(bar, left or width / 2, -8, left and "LEFT" or "CENTER", nil, "GameFontHighlightSmall")
   return bar
 end
+-- Sales made before hearing of the others are all kept, so a stock may pass its limit
+-- until it is used: it then reads as full.
 local function SetStock(bar, stock, limit)
+  stock = math.min(stock, limit)
   bar.text:SetText(Short(stock) .. " / " .. Short(limit))
   Kit.Level(bar, stock / limit)
 end
@@ -456,7 +462,7 @@ local function BuildBoard(sale)
   local mobile = Kit.Mobile()
   board.security = Middle(board, BOX - 12, -16, "RIGHT", Kit.IVORY, SMALL)
   local H = UH.Settings.hunt
-  board.about = string.format(L("HUNT_RULE"), H.monsters, H.crowns, UH.Settings.security.perMission)
+  board.about = string.format(L("HUNT_RULE"), H.monsters, UH.Hunt.EACH, UH.Settings.security.perMission)
   board.rule = Kit.Sentence(board, 52, -34, BOX - 64, "LEFT", Kit.IVORY)
   board.status = Middle(board, 52, mobile and -74 or -63, "LEFT")
   board.button = Kit.Button(board, BOX - 12 - 150, mobile and -59 or -48, 150, "", function()
@@ -464,7 +470,7 @@ local function BuildBoard(sale)
       if UH.Hunt.GiveUp() then Window.Say(L("HUNT_LEFT")) end
     else
       local done, reason = UH.Hunt.Accept(selected)
-      if done then Window.Say(L("HUNT_ACCEPTED")) else Window.note = Kit.Reason(reason) end
+      if done then Window.Say(L("HUNT_ACCEPTED")) else Window.note = Kit.Reason(reason) UH.Sound.Play("refuse") end
     end
     Window.Refresh()
   end)   -- not in gold: the main action of the page is to sell
@@ -492,7 +498,11 @@ local function BuildBanner(side)
     thread:SetTexture("Interface\\Buttons\\WHITE8X8")
     thread:SetGradientAlpha("HORIZONTAL", 1, 0.8, 0.35, index == 1 and 0 or 0.9, 1, 0.8, 0.35, index == 1 and 0.9 or 0)
   end
-  return picture, Kit.Letters(banner, 8, -30, wide - 16, 17, "CENTER", nil, true)
+  local patron = Middle(banner, wide / 2, -61, "CENTER", Kit.GOLD, SMALL)
+  patron:SetShadowOffset(1, -1)
+  patron:SetShadowColor(0, 0, 0, 1)
+  patron.room = wide - 16
+  return picture, Kit.Letters(banner, 8, -30, wide - 16, 17, "CENTER", nil, true), patron
 end
 
 -- On the left the settlement itself, on the right what it buys.
@@ -506,7 +516,7 @@ local function BuildTown(view)
     local more = math.floor((Kit.HEIGHT - 450) / 7)
     LINE, CELL = math.min(44, LINE + more), math.min(44, CELL + more)
   end
-  town.picture, town.title = BuildBanner(side)
+  town.picture, town.title, town.patron = BuildBanner(side)
   local function Id() return selected end
   -- From its number down to the treasury, each on a line. All end 12 from the edge.
   local function Fact(icon, label, y, over) return Kit.Fact(side, icon, L(label), y, LINE, SIDE - 12 - (over or 0)) end
@@ -535,10 +545,15 @@ local function BuildTown(view)
     town.nature[resource] = Middle(side, x + (mobile and 32 or 28), y, "LEFT", nil, not mobile and SMALL or nil)
     town.nature[resource].room = wide - 32
   end
-  Kit.Button(side, 12, -Kit.HEIGHT + 42, SIDE - 24, L("BACK"), function() Choose(nil) end)
+  local half = (SIDE - 24 - 8) / 2
+  Kit.Button(side, 12, -Kit.HEIGHT + 42, half, L("BACK"), function() Choose(nil) end)
 
   local panel = Kit.Panel(town, RIGHT, 0, BOX, Kit.HEIGHT)
-  town.choices = {}
+  -- The four views of the head of the panel, and the one of the patron, about the settlement itself.
+  town.choices = { patron = Kit.Choice(side, 20 + half, L("PATRON"), function()
+    Show("patron")
+    Window.Refresh()
+  end, half, -Kit.HEIGHT + 42, 30) }
   -- As wide as their words need, 8 apart: 84 + 2 x 150 + 94 + 3 x 8 = 502.
   local x, share, wide = 12, (INNER - 24) / 478, { 84, 150, 150, 94 }
   if Kit.Mobile() then wide = { 72, 162, 164, 80 } end
@@ -552,7 +567,10 @@ local function BuildTown(view)
     x = x + one[3] * share + 8
   end
   local sale = Kit.View(panel, 0, 0, BOX, SALE)
-  town.parts = { stock = sale, production = BuildProduction(panel), private = BuildPrivate(panel), tavern = BuildTavern(panel) }
+  town.parts = { stock = sale, production = BuildProduction(panel), private = BuildPrivate(panel), tavern = BuildTavern(panel),
+    patron = Window.Patron.Build(panel, HEAD, BOX, mobile and BOARD - 8 - Window.Patron.FOOT or SALE, function()
+      chooser.Start(Window.Patron.Job(selected))
+    end) }
   -- Tight: the texts start as in a narrow panel. Where each column of numbers ends.
   local NAME, BAR, STOCK = 44, Across(126), Across(86)
   local USED, RESERVE, PRICE, CARRIED = Across(248), Across(300), Across(380), Across(432)
@@ -609,7 +627,6 @@ local function RefreshCard(card)
   local state = UH.Market.State(card.id)
   local happiness = state and Settlement.Happiness(state)
   Skin.Cover(card.picture, PictureOf(card.id), "top")
-  card.Shade(12 + math.max(card.name.wide, card.zone:GetStringWidth() or 0))
   card.homes:SetText(state and Whole(state.population) .. " / " .. Whole(state.housing) or "...")
   Kit.SetPopulationTrend(card.trend, state and UH.Market.Trend(state))
   -- Right after the numbers, whatever their length.
@@ -617,7 +634,11 @@ local function RefreshCard(card)
   card.trend:SetPoint("LEFT", card.homes, "LEFT", (card.homes:GetStringWidth() or 0) + 4, 0)
   local party = Kit.Party(state)
   card.party:SetText(party or "")
-  card.Plate(party and card.party:GetStringWidth() + 8 or 0)
+  local plate = party and card.party:GetStringWidth() + 8 or 0
+  card.Plate(plate)
+  -- The name stops 8 before the plate, and takes the whole line without one.
+  card.name:Room(card:GetWidth() - 24 - (party and plate + 6 or 0))
+  card.Shade(12 + math.max(card.name.wide, card.zone:GetStringWidth() or 0))
   card.happiness:SetText(happiness and string.format(L("PERCENT"), math.floor(happiness)) or "...")
   if happiness then Kit.HappinessColor(card.happiness, happiness) else Kit.Color(card.happiness, Kit.WHITE) end
   Kit.HappinessIcon(card.mask, happiness)
@@ -695,7 +716,7 @@ local function RefreshBoard()
   if hunt then
     text = string.format(L("HUNT_PROGRESS"), hunt.kills, H.monsters)
     if hunt.place ~= selected then text = (Kit.Place(hunt.place)) .. " - " .. text
-    else text = text .. ", " .. Crowns(Whole(hunt.paid * H.crowns)) end
+    else text = text .. ", " .. Crowns(Whole(hunt.paid * UH.Hunt.EACH)) end
   elseif reason and reason ~= "away" then
     text, color = Kit.Reason(reason), Kit.ORANGE
   else
@@ -917,6 +938,8 @@ local function RefreshTown()
   end
   town.title:SetText((Kit.Place(selected)))
   Skin.Cover(town.picture, PictureOf(selected), true)
+  town.patron:SetText(Window.Patron.Name(selected))
+  Kit.Fit(town.patron)
   local state = UH.Market.State(selected)
   local here = UH.Market.Here() == selected
   Kit.SetPopulationHelp(town.help, state)
@@ -1014,6 +1037,7 @@ local function RefreshTown()
   Kit.Main(town.parts.production.mint.sell.Gold, free)
   if part == "production" then RefreshProduction(state, here) end
   if part == "private" then RefreshPrivate(state, here, lists) end
+  if part == "patron" then Window.Patron.Refresh(town.parts.patron, selected, here, free) end
   local refused
   if part == "tavern" then
     RefreshTavern(state, here)
@@ -1027,8 +1051,9 @@ local function RefreshTown()
   town.rule:SetText(refused or "")
   Kit.Fit(town.rule, town.wide)
   Kit.Color(town.rule, Kit.ORANGE)
-  Kit.Shown(town.hint, free and part ~= "private")
-  Kit.Shown(town.rule, free and part ~= "private")
+  local spoken = part == "private" or part == "patron"   -- they say it themselves
+  Kit.Shown(town.hint, free and not spoken)
+  Kit.Shown(town.rule, free and not spoken)
   RefreshBoard()
   Kit.Shown(town.board, free)
 end

@@ -14,7 +14,7 @@ local function World()
   local byMap = {}
   for _, zone in pairs(world.zones) do byMap[zone.map] = zone end
   for id, town in pairs(UH.World.settlements) do
-    world.settlements[id] = { faction = town.faction, opening = UH.Settings.ledger.openingDay,
+    world.settlements[id] = { faction = town.faction, opening = UH.OpeningDay(id),
       zone = byMap[town.map] }
   end
   return world

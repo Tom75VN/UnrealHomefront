@@ -2,7 +2,7 @@ local UH = UnrealHomefront
 local S = UH.Settings
 local L = S.ledger
 local Round, Money, Price, Settlement, Business = UH.Round, UH.Money, UH.Price, UH.Settlement, UH.Business
-local Trade, Security, Tavern = UH.Trade, UH.Security, UH.Tavern
+local Trade, Security, Tavern, Patron = UH.Trade, UH.Security, UH.Tavern, UH.Patron
 
 -- The actions shared between players, and the state every player computes from
 -- them (UnrealHomefront-reseau.md).
@@ -17,7 +17,7 @@ local Trade, Security, Tavern = UH.Trade, UH.Security, UH.Tavern
 --
 -- world.settlements[id] = { faction, opening = UTC day, zone = potentials of its zone }
 -- world.zones[id] = { Gold, Iron, Food, Wood = potential in percent, 100 in total }
--- Both come from data/world.lua; opening is fixed at the release.
+-- Both come from data/world.lua; opening is fixed at the release that opens it.
 -- world.from = moment of the opening, or nil: the actions before it, made to try the addon,
 -- and the old states, which hold nothing else until then, are never taken.
 local Ledger = {}
@@ -37,6 +37,7 @@ local FIELDS = {
   D = { "business", "resource", "quantity" },  -- owner deposits in its workshop or forge
   I = { "units" },                             -- refugees brought to the settlement
   Y = { "quantity" },                          -- Food sold to its Tavern, at the only price it has
+  U = { "business" },                          -- the owner gives its business up
 }
 for kind, fields in pairs(Trade.LINES) do FIELDS[kind] = fields end
 local NUMBER = { stamp = true, quantity = true, total = true, units = true, price = true, reward = true,
@@ -174,6 +175,7 @@ local function describe(entity)
   for _, resource in ipairs(STOCKS) do
     if entity.stock[resource] then parts[#parts + 1] = digits(entity.stock[resource] * 4096) end
   end
+  if entity.abandoned then parts[#parts + 1] = "1" end
   -- Left out while nothing is set aside and the Tavern has nothing, as in the states written before them.
   if entity.reserved then
     local tavern = Tavern.Write(entity.tavern)
@@ -199,7 +201,7 @@ end
 
 -- Which of two old states of the same thing everyone keeps. A settlement: the one
 -- that counted the most actions. A business: the one paid for the longest, then the
--- one that counted the most actions, then the fullest. The fullest first would give
+-- one that counted the most actions, then one not given up, then the fullest. The fullest first would give
 -- back what its owner took to whoever had not heard of it, and so to everyone.
 local function better(a, b)
   if not b then return true end
@@ -207,6 +209,7 @@ local function better(a, b)
   if a.kind then
     if a.paidUntil ~= b.paidUntil then return a.paidUntil > b.paidUntil end
     if a.count ~= b.count then return a.count > b.count end
+    if not a.abandoned ~= not b.abandoned then return not a.abandoned end
     local own, other = units(a), units(b)
     if own ~= other then return own > other end
   end
@@ -248,7 +251,7 @@ function Ledger.ReadState(world, day, id, key, text)
     entity = Trade.Read(day, parts, town and town.zone or world.zones[id])
     if not entity or key ~= Ledger.Key(entity.author, entity.tag) or describe(entity) ~= text
         or (entity.type == "score") ~= (id == Trade.RANK)
-        or entity.type == "guard" and not world.zones[id] then return nil end
+        or entity.type == "guard" and not world.zones[id] or entity.type == "gift" and not town then return nil end
     return entity
   end
   if key then
@@ -285,6 +288,7 @@ function Ledger.ReadState(world, day, id, key, text)
       entity.stock[resource] = amount
     end
   end
+  if key and numbers[index + 1] then entity.abandoned = true end
   if not key and numbers[index + 1] then
     for _, kind in ipairs(Settlement.PUBLIC) do
       for _, resource in ipairs(Settlement.RAW) do
@@ -322,7 +326,7 @@ end
 
 -- What a player may deny: only what takes something from it (GDD 12). Never a
 -- purchase, an upkeep or a deposit.
-local TAKES = { T = true, Q = true, F = true, H = true, G = true }
+local TAKES = { T = true, Q = true, F = true, H = true, G = true, U = true }
 function Ledger.Takes(line)
   return TAKES[line.kind] or line.kind == "S" and Business.MAKER[line.resource] ~= nil
 end
@@ -409,6 +413,13 @@ local function apply(state, line, hour)
     business = Business.New(line.business, line.place, line.stamp)
     business.hour = hour
     business.author, business.faction, business.count = line.author, line.faction, 1
+    -- Bought back where it was given up: the weeks already paid still count, and the old state
+    -- of one who heard of neither never wins.
+    local gone = state.gone[key]
+    if gone then
+      business.paidUntil = math.max(business.paidUntil, gone.paidUntil)
+      business.count, state.gone[key] = gone.count + 1, nil
+    end
     state.businesses[key] = business
     Trade.Reset(state, line.author, line.business, line.stamp)
   elseif business and Business.State(business, line.stamp) ~= "lost" then
@@ -419,6 +430,16 @@ local function apply(state, line, hour)
       business = Business.Pay(business)
       state.businesses[key] = business
       state.upkeep[#state.upkeep + 1] = line
+    elseif line.kind == "U" then
+      -- A carrier on its way keeps the business; it counts the line all the same, as a denied one.
+      if not Trade.Carrying(state, line.author, line.business, line.stamp) then
+        -- Kept aside, empty, until it would have been lost: else the old state of one who did
+        -- not hear of this would bring it back.
+        for resource in pairs(business.stock) do business.stock[resource] = 0 end
+        business.abandoned = true
+        state.businesses[key], state.gone[key] = nil, business
+        Trade.Reset(state, line.author, line.business, line.stamp)
+      end
     else
       if line.kind == "D" then
         state.taxed = state.taxed + Round.Step(Price.Total(town, line.resource, line.quantity))
@@ -433,7 +454,8 @@ end
 -- A denied action changes nothing, but a business counts it all the same: the old state
 -- of those who have not heard of the denial would else have counted one more, and win.
 local function refuse(state, line)
-  local kind = line.kind == "T" and line.business or line.kind == "S" and Business.MAKER[line.resource]
+  local kind = (line.kind == "T" or line.kind == "U") and line.business
+    or line.kind == "S" and Business.MAKER[line.resource]
   local business = kind and state.businesses[Ledger.Key(line.author, kind)]
   if business and (line.kind == "S" or Business.State(business, line.stamp) ~= "lost") then business.count = business.count + 1 end
 end
@@ -480,16 +502,23 @@ local function advance(state, zone, now, hour)
     if Business.State(business, hour * 3600) == "lost" then business = nil end
     state.businesses[key] = business
   end
+  for key, business in pairs(state.gone) do
+    if Business.State(business, hour * 3600) == "lost" then state.gone[key] = nil end
+  end
 end
 
 local function compute(ledger, world, place, hour, includeHour)
   local entry = ledger.places[place] or { businesses = {}, deals = {}, lines = {} }
-  -- taxed, gold, purchases and upkeep are only for Ledger.Crowns.
+  -- taxed, gold, gifts, purchases and upkeep are only for Ledger.Crowns.
   -- settled: the refugees of each UTC day, by character and in all (Ledger.Welcome).
-  local state = { businesses = {}, deals = {}, taxed = 0, gold = 0, purchases = 0, upkeep = {}, settled = {} }
+  -- gone: the businesses given up, which nothing else looks at.
+  local state = { businesses = {}, gone = {}, deals = {}, taxed = 0, gold = 0, gifts = 0, purchases = 0, upkeep = {}, settled = {} }
   state.settlement = entry.settlement and Settlement.Copy(entry.settlement) or untouched(world, place, ledger.day)
   if state.settlement then state.settlement.injected = 0 end
-  for key, business in pairs(entry.businesses) do state.businesses[key] = Settlement.Copy(business) end
+  for key, business in pairs(entry.businesses) do
+    local group = business.abandoned and state.gone or state.businesses
+    group[key] = Settlement.Copy(business)
+  end
   for key, deal in pairs(entry.deals) do state.deals[key] = Trade.Copy(deal) end
   local lines, last = {}, includeHour and hour or hour - 1
   for _, line in pairs(entry.lines) do
@@ -531,13 +560,14 @@ function Ledger.During(state, businesses, world, place, share)
 end
 
 -- Crowns made and destroyed since the old state, in all these places (GDD 9):
--- { gold, injection, tax, purchases, upkeep }. The bonus of a capture is not there:
+-- { gold, injection, tax, purchases, upkeep, gifts }. The bonus of a capture is not there:
 -- each player only knows its own. A week of upkeep is counted at its price for the
 -- businesses the owner has now, which may differ a little from what it paid.
 function Ledger.Crowns(states)
-  local sum, taxed, owned = { gold = 0, injection = 0, purchases = 0, upkeep = 0 }, 0, {}
+  local sum, taxed, owned = { gold = 0, injection = 0, purchases = 0, upkeep = 0, gifts = 0 }, 0, {}
   for _, state in ipairs(states) do
     sum.gold, sum.purchases, taxed = sum.gold + state.gold, sum.purchases + state.purchases, taxed + state.taxed
+    sum.gifts = sum.gifts + state.gifts
     if state.settlement then sum.injection = sum.injection + state.settlement.injected end
     for _, business in pairs(state.businesses) do owned[business.author] = (owned[business.author] or 0) + 1 end
   end
@@ -690,6 +720,10 @@ function Ledger.Move(ledger, world, now)
   ledger.hours = {}
   for id, entry in pairs(before) do
     local state = compute(ledger, world, id, day * 24, false)
+    for key, business in pairs(state.gone) do state.businesses[key] = business end
+    for key, deal in pairs(state.deals) do
+      if deal.type == "gift" and Patron.Over(deal, day) then state.deals[key] = nil end
+    end
     local kept = { businesses = state.businesses, deals = state.deals, lines = {}, counts = {} }
     if state.settlement and state.settlement.count > 0 then
       kept.settlement = state.settlement

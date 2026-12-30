@@ -4,7 +4,7 @@ local Kit = Window.Kit
 local Middle = Kit.Middle
 
 -- The pieces shared by the cards of the trade page (ui/haul.lua, ui/contract.lua, ui/deal.lua),
--- so that all of them have the same places.
+-- so that all of them have the same places. ui/order.lua takes its numbers from here too.
 local Card = {}
 Window.Card = Card
 
@@ -102,12 +102,10 @@ function Card.Fact(column, index, high)
   return fact
 end
 
--- The Crowns the card is about, as high as the three lines, or 56 high for a column that needs
--- the place. bottom: where it ends, 336 as they do when nil.
+-- The Crowns the card is about, beside the three lines and as high as them.
 -- high: that of a fact, as for Card.Fact.
-function Card.Total(column, short, bottom, high)
-  local all = 3 * (high or FACT)
-  return Kit.Total(column, 12, (short and 56 or all) - (bottom or Card.FACTS + all), SIDE, short, all)
+function Card.Total(column, high)
+  return Kit.Total(column, 12, -Card.FACTS, SIDE, nil, 3 * (high or FACT))
 end
 
 -- A number to choose, 80 high: what it is, four buttons and a slider. change(value, slides):
@@ -165,6 +163,6 @@ end
 
 -- After an action: what was done, or why not.
 function Card.Done(done, reason, text)
-  if done then Window.Say(text) else Window.note = Kit.Reason(reason) end
+  if done then Window.Say(text) else Window.note = Kit.Reason(reason) UH.Sound.Play("refuse") end
   Window.Refresh()
 end

@@ -8,7 +8,13 @@ local Kit = Window.Kit
 -- phone. If neither takes them, they are a page of the Homefront window, opened by its gear.
 local MEDIA = "Interface\\AddOns\\unrealHomefront\\media\\"
 local ID, PAGE, ICON, FLAGS = "homefront", "homefront.language", MEDIA .. "logo", MEDIA .. "Flags\\"
-local ROW, WIDE, TOP = 36, 460, 88
+local WIDE, TOP = 460, 88
+
+-- What the lock holds in place: with Warfront the panel is its own, with its own lock.
+local function LockHint()
+  local core = UH.Core()
+  return L(core and core.Warfront() and "LOCK_BUTTON_HINT" or "LOCK_PANEL_HINT")
+end
 
 -- Our own page; returns what shows its choices again.
 local function Build(parent)
@@ -17,10 +23,11 @@ local function Build(parent)
   Kit.Middle(panel, width / 2, -52, "CENTER", Kit.HEADING):SetText(L("LANGUAGE"))
   Kit.Middle(panel, width / 2, -70, "CENTER", Kit.IVORY):SetText(L("LANGUAGE_HINT"))
   local rows, reload, state, icon = {}, nil, nil, nil
-  local sizable, sizers, bar, gauge, name, touch = Window.Sizable(), {}, nil, nil, nil, nil
+  local sizable, sizers, bar, gauge, name, touch, lock, sound = Window.Sizable(), {}, nil, nil, nil, nil, nil, nil
   local core = UH.Core()
   local phone = core and core.Mobile()
-  -- A finger needs 35; on PC the other choices need the room.
+  -- A finger needs 35; on PC the languages take less.
+  local ROW = phone and 35 or 36
   local line = phone and ROW or 28
   Kit.Line(panel, (width - WIDE) / 2, 1 - TOP, WIDE)
   local function Refresh()
@@ -32,7 +39,9 @@ local function Build(parent)
       text:SetText(L(on and "SYNC_ON" or "SYNC_OFF"))
       Kit.Color(text, on and Kit.GREEN or Kit.GREY)
     end
+    Say(sound, UH.Sound.On())
     if icon then Say(icon, UH.HudButton()) end
+    if lock then Say(lock, UH.Locked()) end
     local on = UH.HeldBar.On()
     Say(bar, on)
     Say(gauge, on and UH.HeldBar.Gauge())
@@ -62,8 +71,8 @@ local function Build(parent)
   end
   -- In the header: under the languages every line has its place.
   reload = Kit.Button(panel, width - 12 - 220, -5, 220, L("RELOAD"), function() ReloadUI() end, true, 26)
-  -- 8 under the languages, then lines of 36: 88 + 3 x 28 + 8 + 5 x 36 = 360 on PC, and on a phone
-  -- 88 + 3 x 36 + 8 + 5 x 36 = 384.
+  -- 8 under the languages, then the lines: 88 + 3 x 28 + 8 + 6 x 36 = 396 on PC, and on a phone
+  -- 88 + 3 x 35 + 8 + 7 x 35 = 446.
   local left, top = (width - WIDE) / 2, -TOP - lines * line - 8
   -- A size in percent. It is applied on release: the window, and this bar with it, would move
   -- under the mouse.
@@ -102,13 +111,19 @@ local function Build(parent)
     end)
     local title = Kit.Middle(row, 12, -(ROW / 2 - 7), "LEFT")
     title:SetText(label)
-    Kit.Middle(row, 12, -(ROW / 2 + 8), "LEFT", Kit.GREY, "GameFontHighlightSmall"):SetText(hint)
+    local why = Kit.Middle(row, 12, -(ROW / 2 + 8), "LEFT", Kit.GREY, "GameFontHighlightSmall")
+    why:SetText(hint)
+    Kit.Fit(why, WIDE - 72)   -- 8 before the word on the right
     top = top - ROW
     return Kit.Middle(row, WIDE - 12, -ROW / 2, "RIGHT"), title, row
   end
   if sizable then Sizer(L("WINDOW_SIZE"), Window.SIZES, Window.Size, Window.SetSize) end
+  sound = Choice(L("SOUNDS"), L("SOUNDS_HINT"), function() UH.Sound.Set(not UH.Sound.On()) end)
   if phone then
     icon = Choice(L("HUD_ICON"), L("HUD_ICON_HINT"), function() UH.SetHudButton(not UH.HudButton()) end)
+  end
+  if UH.Lockable() then
+    lock = Choice(L("LOCK_BUTTON"), LockHint(), function() UH.SetLocked(not UH.Locked()) end)
   end
   local held = UH.HeldBar
   bar = Choice(L("HELD_BAR"), L(held.Hint()), function() held.Set(not held.On()) end)
@@ -116,17 +131,10 @@ local function Build(parent)
   Sizer(L("HELD_SIZE"), held.SIZES, held.Size, held.SetSize)
   -- Without Warfront, whose own choice counts for both.
   if UH.Web.Ours() then
-    Kit.Line(panel, left, top, WIDE)
-    local sync = Kit.Row(panel, 1, left, top, WIDE, ROW, function()
-      UH.Web.SetAtLogin(not UH.Web.AtLogin())
-      Refresh()
-    end)
-    Kit.Middle(sync, 12, -ROW / 2, "LEFT"):SetText(L("SYNC_LOGIN"))
-    state = Kit.Middle(sync, WIDE - 12, -ROW / 2, "RIGHT")
-    Kit.Middle(panel, width / 2, top - ROW - 14, "CENTER", Kit.IVORY):SetText(L("SYNC_LOGIN_HINT"))
-    -- Never on a phone, whose app needs Warfront. 360 + 26 + 26 = 412.
+    state = Choice(L("SYNC_LOGIN"), L("SYNC_LOGIN_HINT"), function() UH.Web.SetAtLogin(not UH.Web.AtLogin()) end)
+    -- Never on a phone, whose app needs Warfront. 396 + 8 + 26 = 430.
     if not phone and UH.Web.CompanionState() == "missing" then
-      Kit.Button(panel, (width - 240) / 2, top - ROW - 26, 240, L("COMPANION_GET"), function()
+      Kit.Button(panel, (width - 240) / 2, top - 8, 240, L("COMPANION_GET"), function()
         UH.Web.GetCompanion()
         Window.Say(L("COMPANION_OPENED"))
         Window.Refresh()
@@ -190,7 +198,7 @@ local function BuildThere(ui, parent)
     table.insert(controls, size)
   end
   -- What the character carries on the screen: 56 under the size of the window, then as above.
-  local held, bar, gauge, scale = UH.HeldBar, nil, nil, nil
+  local held, bar, gauge, scale, sound = UH.HeldBar, nil, nil, nil, nil
   local function Usable() if gauge.SetEnabled then gauge.SetEnabled(held.On()) end end
   if size and type(ui.CreateCheckbox) == "function" then
     local y = (get and -272 or sync and -232 or -176) - 56
@@ -208,7 +216,12 @@ local function BuildThere(ui, parent)
     scale = ui.CreateSlider(parent, { text = L("HELD_SIZE") .. " (%)", min = held.SIZES.least, max = held.SIZES.most,
       step = held.SIZES.step, value = held.Size(), onChange = held.SetSize })
     scale.SetPoint("TOPLEFT", parent, "TOPLEFT", 14, y - 108)
-    for _, control in ipairs({ bar, how, gauge, scale }) do table.insert(controls, control) end
+    sound = ui.CreateCheckbox(parent, { text = L("SOUNDS"), value = UH.Sound.On(), onChange = UH.Sound.Set })
+    sound.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 164)
+    local what = ui.CreateSettingsLabel(parent, {})
+    what:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 188)
+    what:SetText(L("SOUNDS_HINT"))
+    for _, control in ipairs({ bar, how, gauge, scale, sound, what }) do table.insert(controls, control) end
   end
   return controls, function()
     choice.SetValue(UH.ChosenLanguage())
@@ -219,6 +232,7 @@ local function BuildThere(ui, parent)
       gauge.SetValue(held.Gauge())
       Usable()
       scale.SetValue(held.Size())
+      sound.SetValue(UH.Sound.On())
     end
   end
 end
@@ -251,10 +265,16 @@ local function Category()
   return { id = ID, label = L("HOMEFRONT"), icon = ICON, Items = function()
     local items = { { key = PAGE, kind = "choice", style = "segments", columns = 3, reload = true,
       title = L("LANGUAGE"), desc = L("LANGUAGE_HINT"), options = options, get = UH.ChosenLanguage, set = UH.ChooseLanguage } }
+    table.insert(items, { key = "homefront.sounds", kind = "toggle", title = L("SOUNDS"), desc = L("SOUNDS_HINT"),
+      get = UH.Sound.On, set = UH.Sound.Set })
     local core = UH.Core()
     if core and core.Mobile() then
       table.insert(items, { key = "homefront.hud", kind = "toggle", title = L("HUD_ICON"), desc = L("HUD_ICON_HINT"),
         get = UH.HudButton, set = UH.SetHudButton })
+    end
+    if UH.Lockable() then
+      table.insert(items, { key = "homefront.lock", kind = "toggle", title = L("LOCK_BUTTON"), desc = LockHint(),
+        get = UH.Locked, set = UH.SetLocked })
     end
     local held = UH.HeldBar
     table.insert(items, { key = "homefront.held", kind = "toggle", title = L("HELD_BAR"), desc = L(held.Hint()),

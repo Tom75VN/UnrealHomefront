@@ -121,7 +121,7 @@ local told                       -- the settlement whose full homes were told, u
 function Refugees.Room(place)
   local state, now, core = UH.Network.State(place), UH.Network.Now(), UH.Core()
   local town, me = state and state.settlement, core and core.Me()
-  if not town or not now or not me or now < UH.Settings.ledger.openingDay * 86400 then return nil end
+  if not town or not now or not me or now < UH.OpeningDay(place) * 86400 then return nil end
   local homes = math.max(0, UH.Round.Whole(town.housing - town.population))
   return math.min(homes, UH.Ledger.Welcome(state, me, UH.Money.Day(now)))
 end

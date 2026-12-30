@@ -92,7 +92,10 @@ function Deals.Settle(say)
         record.paid = paid
         -- Another device may credit the same sale: kept apart (rules/cloud.lua).
         record.got = Number(record.got) + net
-        if say then say(string.format(L("SALES"), UH.Window.Kit.Whole(net), UH.Window.Kit.Whole(tax))) end
+        if say then
+          say(string.format(L("SALES"), UH.Window.Kit.Whole(net), UH.Window.Kit.Whole(tax)))
+          UH.Sound.Play("coins")
+        end
       end
     end
   end
@@ -103,6 +106,8 @@ local function Publish(line)
   local recorded, why = UH.Network.Act(line)
   if not recorded then return nil, why end
   Record(line.place)
+  -- Nothing left of it: taken back, which is only a click.
+  if (line.units or line.price) > 0 then UH.Sound.Play("contract") end
   Deals.Settle(UH.Window and UH.Window.Say)   -- a sale credited here is told too
   return true
 end
@@ -131,7 +136,7 @@ function Deals.Order(place, business, slot, resource, units, price)
   if order and UH.Network.Now() - order.at < UH.Settings.market.priceChangeSeconds then return nil, "wait" end
   local open = order and order.left > 0 and Trade.Total(order.left, order.price) or 0
   if units > 0 then
-    if price <= Price.Unit(state.settlement, resource) * 100 then return nil, "low" end
+    if price < Trade.MinPrice(Price.Unit(state.settlement, resource)) then return nil, "low" end
     if units > Deals.Room(own, slot, resource) then return nil, "storage" end
     if Trade.Total(units, price) - open > Crowns() then return nil, "crowns" end
   elseif not order or order.left < 1 then
@@ -182,6 +187,7 @@ function Deals.Deliver(place, owner, business, slot, shown)
   if resource == "Supplies" then UH.Score.Carried(quote.quantity) end   -- brought back all the same
   if quote.net > 0 then UH.Purse.Gain("Crowns", quote.net, L("FROM_DELIVERY")) end
   UH.Purse.OweTax(quote.carry)
+  UH.Sound.Play("coins")
   return quote
 end
 
@@ -228,6 +234,7 @@ function Deals.Buy(place, owner, resource, shown)
   UH.Purse.Spend("Crowns", quote.total)
   UH.Purse.Gain(resource, quote.quantity)
   UH.Score.Moved()
+  UH.Sound.Play("goods")
   return quote
 end
 
@@ -279,24 +286,29 @@ function Deals.Worth(to, resource, units)
   return settlement and math.floor(Price.Total(settlement, resource, units)) or nil
 end
 
--- The reward suggested to the owner: half of what the goods gain by being carried there from
--- the settlements of their zone, so that both players earn as much.
-function Deals.Advised(place, to, resource, units)
-  local there, here = Deals.Worth(to, resource, units), nil
-  local home = UH.World.zones[place] or UH.World.settlements[place]
-  for _, id in ipairs(UH.Market.List()) do
-    local worth = UH.World.settlements[id].map == home.map and Deals.Worth(id, resource, units)
-    if worth and (not here or worth > here) then here = worth end
+-- The carrier's part of what the goods are worth on arrival: of what the settlement would
+-- leave after the tax, or of what a workshop or a forge saves its owner by not buying them.
+function Deals.Share(owner, to, resource, units)
+  local value
+  if select(2, Trade.Where(to)) then
+    value = Deals.Worth(to, resource, units)
+  else
+    local quote = Deals.QuoteLoad(owner, to, resource, units)
+    value = quote and quote.total - (UH.Money.Tax(quote.total, UH.Purse.TaxOwed()))
   end
-  local half = there and here and math.floor((there - here) / 20) * 10 or 0
-  return math.max(100, math.min(UH.Settings.transport.maxReward, half))
+  return math.floor((value or 0) * UH.Settings.transport.valuePercent / 100)
+end
+
+-- What a transport pays: that part, then the bonus of the owner.
+function Deals.Reward(share, bonus)
+  return math.max(1, math.min(UH.Settings.transport.maxReward, share + bonus))
 end
 
 -- What the transport of this slot may carry: the stock that the other
--- transports leave.
+-- transports leave. slot: nil when all are used.
 function Deals.Stock(own, slot, resource)
   local author = own.business.author
-  local haul, state = Deals.Get(own.place, author, "haul" .. own.kind .. slot)
+  local haul, state = Deals.Get(own.place, author, "haul" .. own.kind .. (slot or ""))
   local stock = own.business.stock[resource]
   if haul and haul.resource == resource and haul.done == 0 then stock = stock + haul.units end
   return Trade.Free(state, author, resource, stock)
@@ -369,6 +381,7 @@ function Deals.Accept(place, owner, business, slot)
   if not recorded then return nil, why end
   mission.deadline = now + UH.Settings.transport.seconds
   UH.Character().mission = mission
+  UH.Sound.Play("contract")
   return true
 end
 
@@ -378,6 +391,7 @@ function Deals.Load()
   if not UH.Owner.IsHere(mission.place, Trade.SOURCE[mission.resource]) then return nil, "elsewhere" end
   if not mission.loaded then
     mission.loaded = true
+    UH.Sound.Play("goods")
     -- Only news for the others (ui/journal.lua): a refusal does not stop the carrier.
     UH.Network.Act({ kind = "L", place = mission.place, owner = mission.owner, slot = mission.slot,
       resource = mission.resource, since = mission.since })
@@ -415,6 +429,7 @@ function Deals.Unload()
   -- Tools and Materials bring no point.
   if not UH.Business.MAKER[mission.resource] then UH.Score.Carried(mission.sold.units) end
   UH.Character().mission = nil
+  UH.Sound.Play("delivered")
   return { net = net, tax = tax }
 end
 
@@ -437,6 +452,7 @@ local function Watch(say)
   if now >= mission.deadline then
     UH.Character().mission = nil
     say(L("TOO_LATE"))
+    UH.Sound.Play("failed")
     UH.Window.Late(mission)
     return
   end
@@ -444,6 +460,7 @@ local function Watch(say)
   if haul and haul.at == mission.since and haul.carrier ~= "" and haul.carrier ~= Me() and now < haul.deadline then
     UH.Character().mission = nil
     say(L("BEATEN"))
+    UH.Sound.Play("failed")
   end
 end
 
@@ -491,8 +508,8 @@ function Deals.Slots()
   return list
 end
 
--- What other players of the faction offer now. own: with the orders of the character too, each
--- with its number, as in Deals.Slots.
+-- What other players of the faction offer now. own: with the orders and the transports of the
+-- character too, each with its number, as in Deals.Slots.
 function Deals.Market(own)
   local list, me, core, now = {}, Me(), UH.Core(), UH.Network.Now()
   if not core or not me or not now then return list end
@@ -500,7 +517,7 @@ function Deals.Market(own)
   local function look(place, state)
     for _, deal in pairs(state.deals) do
       local mine = deal.author == me
-      local business = (not mine or own and deal.type == "order") and ORDER[deal.type]   -- not an account, nor the security of a zone
+      local business = (not mine or own and (deal.type == "order" or deal.type == "haul")) and ORDER[deal.type]   -- not an account, nor the security of a zone
         and Trade.Alive(state, deal.author, deal.business, now)
       if business and business.faction == faction then
         local open = deal.type == "order" and deal.left >= 1
