@@ -123,6 +123,22 @@ function Journal.Hauled(line)
   return known.hauled ~= nil and known.hauled[line] == true
 end
 
+-- What a transport of the character cost it, from the line of its delivery: Reward(line), 0 when its
+-- order is forgotten.
+local function Rewards(all, me)
+  local rewards = {}
+  local function Key(line, since) return table.concat({ line.place, line.slot, line.resource, since }, ",") end
+  for _, line in ipairs(all) do
+    if line.kind == "H" and line.author == me then rewards[Key(line, line.stamp)] = line.reward end
+  end
+  return function(line)
+    local published = rewards[Key(line, line.since)]
+    if published then return published end
+    local haul = UH.Deals.Get(line.place, me, "haul" .. UH.Trade.SOURCE[line.resource] .. line.slot)
+    return haul and haul.at == line.since and haul.resource == line.resource and haul.reward or 0
+  end
+end
+
 -- What brought or cost Crowns in one business of the character: { { line, amount }, ... }, the
 -- latest first, and total. The same table until something changes there; nil while loading. A sale
 -- counts before its tax, and goods taken then sold by hand are no sale of the business.
@@ -136,20 +152,11 @@ function Journal.Earned(place, kind)
   known.earned = known.earned or {}
   if known.earned[key] then return known.earned[key] end
   local SOURCE, MAKER = UH.Trade.SOURCE, UH.Business.MAKER
-  local rewards, found = {}, { total = 0 }
-  local function Reward(line)
-    local published = rewards[line.slot .. line.resource .. line.since]
-    if published then return published end
-    local haul = UH.Deals.Get(place, me, "haul" .. kind .. line.slot)
-    return haul and haul.at == line.since and haul.resource == line.resource and haul.reward or 0
-  end
+  local Reward, found = Rewards(lists.all, me), { total = 0 }
   local function Weekly(stamp)
     local count = 0
     for _, other in ipairs(UH.Owner.List()) do if (other.business.since or 0) <= stamp then count = count + 1 end end
     return UH.Business.Upkeep(kind, math.max(1, count))
-  end
-  for _, line in ipairs(lists.all) do
-    if line.kind == "H" and line.author == me and line.place == place then rewards[line.slot .. line.resource .. line.stamp] = line.reward end
   end
   for _, line in ipairs(lists.all) do
     local amount
@@ -169,5 +176,29 @@ function Journal.Earned(place, kind)
     end
   end
   known.earned[key] = found
+  return found
+end
+
+-- The same for all that other players bought from the character, delivered to its orders or carried
+-- for it, wherever it was, a business it no longer has included.
+function Journal.Dealt()
+  local lists, core = Journal.Lists(), UH.Core()
+  local me = core and core.Me()
+  if not lists or not me then return nil end
+  if known.dealt then return known.dealt end
+  local Reward, found = Rewards(lists.all, me), { total = 0 }
+  for _, line in ipairs(lists.all) do
+    local amount
+    if line.owner == me and line.author ~= me then
+      if line.kind == "M" then amount = line.total end
+      if line.kind == "V" then amount = -line.total end
+      if line.kind == "E" then amount = line.total - Reward(line) end
+    end
+    if amount then
+      found[#found + 1] = { line = line, amount = amount }
+      found.total = found.total + amount
+    end
+  end
+  known.dealt = found
   return found
 end

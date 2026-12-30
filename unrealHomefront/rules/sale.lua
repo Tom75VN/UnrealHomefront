@@ -58,11 +58,8 @@ function Sale.Quote(settlement, resource, quantity, day, carry)
   return { quantity = quantity, total = total, tax = tax, net = total - tax, carry = left }
 end
 
--- Crowns before tax for the next unit sold, with decimals.
-function Sale.Unit(settlement, resource)
-  if resource == "Gold" then
-    local share = S.money.goldShare
-    return S.money.crownsPerGold * share.player / (share.player + share.treasury)
-  end
+-- Crowns before tax for the next unit sold, with decimals. day only matters for Gold.
+function Sale.Unit(settlement, resource, day)
+  if resource == "Gold" then return Money.GoldValue(settlement, day, 1) end
   return Price.Unit(settlement, resource)
 end

@@ -86,10 +86,8 @@ local function possible(world, line)
   if line.kind == "S" or line.kind == "W" or line.kind == "R" then
     if not town or line.kind == "W" and not Settlement.CanReserve(line.business, line.resource) then return false end
     if line.kind == "R" and not Business.MAKER[line.resource] then return false end
-    if line.resource == "Gold" then
-      return line.total == select(2, Money.GoldParts(line.quantity))
-    end
-    local base = Price.Base(town, line.resource)
+    local base
+    if line.resource == "Gold" then base = Money.GoldBase() else base = Price.Base(town, line.resource) end
     if not base then return false end
     local value = base * line.quantity / 100
     return line.total >= math.max(1, Round.Whole(value * S.price.limitPercent))
@@ -379,13 +377,13 @@ local function apply(state, line, hour)
   elseif line.kind == "S" or line.kind == "W" or line.kind == "R" then
     state.taxed = state.taxed + line.total
     if line.resource == "Gold" then
-      local created, gross = Money.GoldParts(line.quantity)
+      local created = Money.GoldCreated(line.total)
       state.gold = state.gold + created
       local day = Money.Day(line.stamp)
       if town.mintDay ~= day then town.mintDay, town.minted = day, 0 end
-      town.minted = town.minted + created
-      town.treasury = town.treasury + created - gross
-      Money.Strike(town, line.quantity, line.stamp)
+      town.minted = town.minted + line.quantity
+      town.treasury = town.treasury + created - line.total
+      Money.Strike(town, line.quantity, line.stamp, created - line.total)
     else
       town.stock[line.resource] = town.stock[line.resource] + line.quantity
       town.treasury = town.treasury - line.total
@@ -728,7 +726,7 @@ function Ledger.Move(ledger, world, now)
     if state.settlement and state.settlement.count > 0 then
       kept.settlement = state.settlement
       kept.settlement.mintDay, kept.settlement.minted = 0, 0
-      kept.settlement.mintEnd, kept.settlement.mintQueued = nil, nil
+      kept.settlement.mintEnd, kept.settlement.mintQueued, kept.settlement.mintCrowns = nil, nil, nil
     end
     for _, line in pairs(entry.lines) do
       if line.hour >= day * 24 then keep(ledger, kept, line) end

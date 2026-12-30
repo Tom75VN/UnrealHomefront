@@ -3,17 +3,26 @@ local L, Skin, Window = UH.L, UH.Skin, UH.Window
 local Kit = Window.Kit
 
 -- The notice shown on the screen, the window open or not: refugees who meet the character,
--- settle or find no free home, and a party that starts. The chat keeps the same words.
+-- settle or find no free home, a party that starts, and what other players did for the character
+-- (ui/told.lua). The chat keeps the same words.
 local SECONDS, FADE = 6, 0.7
 local HIGH, ICON = 64, 40
 local MOST = 3                   -- waiting their turn; the oldest gives its place
 
 local notice
-local waiting = {}               -- { icon, title, detail, color }
+local waiting = {}               -- { icon, title, detail, color, outside, sound }
 local start
 
+-- The first that may be shown here: those marked outside wait until an instance is left.
+local function Take()
+  local inside = UH.Kills.Instance()
+  for index, one in ipairs(waiting) do
+    if not (inside and one.outside) then return table.remove(waiting, index) end
+  end
+end
+
 local function Next()
-  local one = table.remove(waiting, 1)
+  local one = Take()
   if not one then
     start = nil
     notice:Hide()
@@ -26,6 +35,7 @@ local function Next()
   notice.title:SetText(one.title)
   Kit.Color(notice.title, one.color)
   notice.detail:SetText(one.detail)
+  if one.sound then UH.Sound.Play(one.sound) end
   -- 12, the picture, 12, the longer text, 16.
   local wide = math.max(notice.title:GetStringWidth() or 0, notice.detail:GetStringWidth() or 0)
   notice:SetWidth(math.ceil(12 + ICON + 12 + wide + 16))
@@ -51,13 +61,29 @@ local function Build()
   notice:SetScript("OnUpdate", Follow)
 end
 
-local function Tell(icon, title, detail, color)
-  Window.Say(title .. ". " .. detail)
+local function Queue(one)
   if not notice then Build() end
   if #waiting >= MOST then table.remove(waiting, 1) end
-  waiting[#waiting + 1] = { icon = icon, title = title, detail = detail, color = color }
+  waiting[#waiting + 1] = one
   if not start then Next() end
 end
+
+local function Tell(icon, title, detail, color)
+  Window.Say(title .. ". " .. detail)
+  Queue({ icon = icon, title = title, detail = detail, color = color })
+end
+
+-- What another player did, at any moment: in the chat at once, on the screen and heard only
+-- outside of an instance. It never replaces what the window says of the player's own action.
+function Window.Notice(icon, title, detail, color, sound)
+  Window.Chat(title .. ". " .. detail)
+  Queue({ icon = icon, title = title, detail = detail, color = color, outside = true, sound = sound })
+end
+
+-- Those that waited for the end of an instance: a hidden notice has no OnUpdate.
+UH.EverySecond(function()
+  if notice and not start and waiting[1] then Next() end
+end)
 
 function UH.RefugeesMet(count)
   local place = UH.Market.Nearest()

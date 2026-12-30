@@ -191,6 +191,7 @@ local function ImportLedger()
     UH.Network.Import(row.report.day, row.report.states, row.report.lines, row.report.denied)
   end
   ledgerFrom = nil
+  if UH.Told then UH.Told.Quiet() end   -- the other device already told them
 end
 
 -- What this device holds, written when it changed.

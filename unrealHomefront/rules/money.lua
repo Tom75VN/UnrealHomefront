@@ -30,27 +30,48 @@ function Money.MintCap(population)
   return math.max(S.mintCapMinimum, Round.Whole(population * S.mintCapPerInhabitant))
 end
 
--- settlement.minted counts the Crowns created during settlement.mintDay.
-function Money.MintRemaining(settlement, day)
-  local minted = settlement.mintDay == day and settlement.minted or 0
-  return math.max(0, Money.MintCap(settlement.population) - minted)
+-- Gold a settlement buys in one day.
+function Money.MintGold(population)
+  return floor(Money.MintCap(population) / S.crownsPerGold)
 end
 
--- Crowns created by a quantity of Gold, and the part of the player before tax.
-function Money.GoldParts(quantity)
-  local created = quantity * S.crownsPerGold
-  return created, floor(created * S.goldShare.player / (S.goldShare.player + S.goldShare.treasury))
+-- settlement.minted counts the Gold bought during settlement.mintDay.
+function Money.MintBought(settlement, day)
+  return settlement.mintDay == day and settlement.minted or 0
+end
+
+-- Gold it still buys that day.
+function Money.MintRemaining(settlement, day)
+  return math.max(0, Money.MintGold(settlement.population) - Money.MintBought(settlement, day))
+end
+
+-- Usual price of one Gold for the player, before tax.
+function Money.GoldBase()
+  return S.crownsPerGold * S.goldShare.player / (S.goldShare.player + S.goldShare.treasury)
+end
+
+-- What the player is paid before tax, with decimals: the curve of the other resources,
+-- the Gold bought that day being the stock and the limit of the day the buying limit.
+function Money.GoldValue(settlement, day, quantity)
+  return UH.Price.Curve(Money.GoldBase(), Money.MintBought(settlement, day), Money.MintGold(settlement.population), quantity)
+end
+
+-- Crowns created by a sale that paid the player total: player and treasury keep their parts.
+function Money.GoldCreated(total)
+  return floor(total * (S.goldShare.player + S.goldShare.treasury) / S.goldShare.player)
 end
 
 -- The Mint strikes the Gold one piece after another: the treasury's part of a sale is
 -- there once its Gold is struck. settlement.mintEnd is when the last one will be and
--- settlement.mintQueued the Gold sold since the Mint last stood still. Both come from
--- the actions only and are never saved: what an old state sold is long struck.
-function Money.Strike(settlement, quantity, stamp)
+-- settlement.mintQueued the Gold sold since the Mint last stood still, mintCrowns the
+-- treasury's part of it. All come from the actions only and are never saved: what an
+-- old state sold is long struck.
+function Money.Strike(settlement, quantity, stamp, crowns)
   local last = settlement.mintEnd or 0
-  if stamp >= last then last, settlement.mintQueued = stamp, 0 end
+  if stamp >= last then last, settlement.mintQueued, settlement.mintCrowns = stamp, 0, 0 end
   settlement.mintEnd = last + quantity * S.mintSecondsPerGold
   settlement.mintQueued = settlement.mintQueued + quantity
+  settlement.mintCrowns = settlement.mintCrowns + crowns
 end
 
 -- Gold not struck yet at that moment. A sale dated by a fast clock never counts for
@@ -62,15 +83,16 @@ end
 
 -- Crowns already counted in settlement.treasury that may not be spent yet.
 function Money.Unstruck(settlement, epoch)
-  local created, player = Money.GoldParts(Money.Striking(settlement, epoch))
-  return created - player
+  local left = Money.Striking(settlement, epoch)
+  if left == 0 then return 0 end
+  return Round.Whole(settlement.mintCrowns * left / settlement.mintQueued)
 end
 
 -- Quote only: nothing is changed. The treasury never limits a sale of Gold.
 function Money.QuoteGold(settlement, quantity, day, carry)
-  local room = floor(Money.MintRemaining(settlement, day) / S.crownsPerGold)
-  local gold = math.max(0, math.min(quantity, room))
-  local created, gross = Money.GoldParts(gold)
+  local gold = math.max(0, math.min(quantity, Money.MintRemaining(settlement, day)))
+  local gross = Round.Whole(Money.GoldValue(settlement, day, gold))
+  local created = Money.GoldCreated(gross)
   local tax, newCarry = Money.Tax(gross, carry)
   return {
     quantity = gold,

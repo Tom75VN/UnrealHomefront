@@ -4,7 +4,8 @@ local Kit = Window.Kit
 local Middle, Whole = Kit.Middle, Kit.Whole
 
 -- Under a business of the character, a panel of its own, darker: what it earned and paid in the
--- last days (Journal.Earned), the latest first.
+-- last days (Journal.Earned), the latest first. The same under its offers (ui/trade.lua), for what
+-- it dealt with other players in all its businesses (Journal.Dealt).
 local HEAD, ROW, LEFT = 36, 28, 16
 local SMALL = "GameFontHighlightSmall"
 local AGE = 52   -- the room of the longest age, then the amounts end
@@ -14,12 +15,17 @@ local function Goods(line) return Whole(line.quantity or line.units) .. " " .. L
 
 -- Who, in white, then what it did; then the same shorter, for a line too narrow for it: without the
 -- place, which is that of the business, or without the resource, which the icon tells.
-local function Words(line)
+-- everywhere: the lines of several businesses, each with its own.
+local function Words(line, everywhere)
   if line.kind == "S" then return L("EARNED_S"), string.format(L("EARNED_TO"), Goods(line), (Kit.Place(line.place))), Goods(line) end
   if line.kind == "P" then return L("EARNED_P"), "", "" end
   -- To a workshop or a forge of the owner nothing is sold; and a full settlement may buy nothing.
   local text = L(line.kind == "E" and line.total == 0 and "EARNED_B" or "EARNED_" .. line.kind)
-  return line.author, string.format(text, Goods(line)), string.format(text, Whole(line.units))
+  local what = string.format(text, Goods(line))
+  if everywhere then
+    return line.author, what .. " - " .. L(line.business or UH.Trade.SOURCE[line.resource]) .. " - " .. (Kit.Place(line.place)), what
+  end
+  return line.author, what, string.format(text, Whole(line.units))
 end
 
 local function Amount(value)
@@ -62,7 +68,7 @@ function Window.History(parent, width, kept)
   end
   local function Write(row, one, now)
     local line = one.line
-    local name, what, short = Words(line)
+    local name, what, short = Words(line, subject == "")
     row:Show()
     Skin.Apply(row.icon, ICONS[line.kind] or line.resource)
     row.name:SetText(name)
@@ -99,10 +105,12 @@ function Window.History(parent, width, kept)
     panel:SetHeight(Kit.HEIGHT - y)
     room = math.max(0, Kit.HEIGHT - y - HEAD - 8)
   end
+  -- Of one business, or without any, of all the offers of the character.
   function panel.Refresh(place, kind)
-    local found = UH.Journal.Earned(place, kind)
-    local fresh = subject ~= place .. kind
-    subject = place .. kind
+    local key, found = place and place .. kind or "", nil
+    if place then found = UH.Journal.Earned(place, kind) else found = UH.Journal.Dealt() end
+    local fresh = subject ~= key
+    subject = key
     -- What comes in above does not move the lines being read.
     local read = not fresh and list[first] and list[first].line
     local before = first

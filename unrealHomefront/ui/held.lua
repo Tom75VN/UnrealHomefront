@@ -2,8 +2,8 @@ local UH = UnrealHomefront
 local Window, Skin, Hold = UH.Window, UH.Skin, UH.Hold
 local Kit = Window.Kit
 
--- What the character carries, always on the screen: off until the player asks for it in the
--- settings. With unrealUI it is one of the anchors of its Edit Mode, which moves it and sets its
+-- What the character carries, on the screen outside dungeons: off until the player asks for it
+-- in the settings. With unrealUI it is one of the anchors of its Edit Mode, which moves it and sets its
 -- size; without it, it is dragged on PC and held then dragged on a phone (ui/hud.lua).
 local Held = { SIZES = { least = 50, most = 200, step = 5 } }   -- in percent, as unrealUI's anchors
 UH.HeldBar = Held
@@ -262,7 +262,8 @@ local function Refresh()
   if not UH.Preferences() or not UH.Core() then return end
   local ok, editing
   if host then ok, editing = pcall(host.IsUnlocked) end
-  if not Held.On() or Hold.Hidden() and not (ok and editing) then
+  local away = Hold.Hidden() or UH.Kills.Instance() == "party"   -- not in a dungeon
+  if not Held.On() or away and not (ok and editing) then
     if anchor then
       Hold.End(bar)
       anchor:Hide()

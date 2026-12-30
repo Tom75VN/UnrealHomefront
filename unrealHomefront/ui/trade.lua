@@ -7,6 +7,7 @@ local Middle, Whole = Kit.Middle, Kit.Whole
 -- publishes, and above them the transport it carries. An entry opens its card: an order or a price
 -- (ui/deal.lua), a transport of the character's own (ui/haul.lua) or one to carry (ui/contract.lua).
 -- An order of its own opens on the page of its business (ui/order.lua), which comes back here.
+-- Under what the character publishes, a second panel: what the others bought, delivered or carried.
 local HEAD, BAND = 36, 44       -- the head of the panel; the transport under way, when there is one
 local DEAL, ENTRY = 36, 44      -- a buyer or a seller; a transport, or an entry of the character's own
 local ACT = 96                  -- the button that ends a line
@@ -19,8 +20,10 @@ local FROM, TAB = 176, 148          -- where the way of a transport starts; the 
 -- Under the head, for buyers and sellers: 8 + 40 for the goods, then 24 for the heads; 48
 -- more for a second row of goods, three in each.
 local DEALS = 72
--- What is left under the head for a list: to the box of 24 with 8 around it, or to the edge.
+-- What is left under the head for a list, to the box of 24 with 8 around it; and for the entries of
+-- the character's own, to the second panel, 8 lower: its head, four of its lines of 28, then 8.
 local ROOM, OWN_ROOM
+local ASK = 176                 -- the button that leads to the prices of the settlements
 
 -- Read when the page is made: a phone has its own size (ui/window_mobile.lua), and higher lines.
 local function Measure()
@@ -30,8 +33,8 @@ local function Measure()
   PRICE_END, UNITS_END = MONEY - 130, MONEY - 240
   GAIN_END = MONEY - 100
   PAID_END, TOWN_END, BUYS_END = GAIN_END - 58, GAIN_END - 150, GAIN_END - 245
-  OWN_ROOM = Kit.HEIGHT - HEAD - 8
-  ROOM = OWN_ROOM - Kit.INFO - 8
+  ROOM = Kit.HEIGHT - HEAD - 8 - Kit.INFO - 8
+  OWN_ROOM = Kit.HEIGHT - HEAD - 8 - 8 - (36 + 4 * 28 + 8)
   if Kit.Mobile() then
     DEAL, ENTRY = 44, 48
     -- A longer screen spreads the columns.
@@ -49,7 +52,7 @@ local TABS = { order = "BUYERS", offer = "SELLERS", haul = "TRANSPORTS", own = "
 local GOODS = { order = { "Iron", "Wood", "Supplies" }, offer = { "Gold", "Iron", "Food", "Wood", "Tools", "Materials" } }
 local NOTHING = { order = "NO_ORDER", offer = "NO_OFFER", haul = "NO_HAUL" }
 
-local list, deal, haul, contract
+local list, history, deal, haul, contract
 local mode = "order"
 local wanted = {}   -- the goods looked at among the buyers and among the sellers
 local rewind        -- another list is asked for: from its first line
@@ -174,8 +177,9 @@ local function Lines(parent, y, height, Fill, Write)
   function lines.Set(items, room)
     lines.items = items
     for index, row in pairs(lines.rows) do if index > #items then row:Hide() end end
-    scroll.Set(#items * height, room)
+    local shown = scroll.Set(#items * height, room)
     if rewind then scroll.Top() end
+    return shown
   end
   return lines
 end
@@ -282,18 +286,35 @@ local function FillOwn(row)
 end
 
 local function WriteOwn(row, item)
-  local deal = Deal(item)
   local text, color, waits = Status(item)
-  local open = item.type == "order" and deal and deal.left >= 1 or item.type == "offer" and deal and deal.price > 0
-    or item.type == "haul" and Trade.Haul(deal, UH.Network.Now()) ~= "closed"
-  Skin.Apply(row.icon, item.type == "offer" and item.resource or open and deal.resource
-    or item.type == "order" and "Orders" or "Transport")
+  Skin.Apply(row.icon, item.holds)
   row.name:SetText(Name(item))
   row.status:SetText(text)
   Kit.Color(row.status, waits and Kit.ORANGE or color)   -- its owner has something to do
-  local carried = item.type == "haul" and Trade.Haul(deal, UH.Network.Now()) == "carried"
-  Kit.Label(row.act, L(carried and "VIEW" or open and "HAUL_CHANGE" or "PUBLISH"))
-  row.Mark(open and "Normal" or "Pending")
+  local carried = item.type == "haul" and Trade.Haul((Deal(item)), UH.Network.Now()) == "carried"
+  Kit.Label(row.act, L(carried and "VIEW" or "HAUL_CHANGE"))
+end
+
+-- In the place of the first entry when the character publishes nothing: why, and where to go.
+local GO = 200
+local function BuildNone(view)
+  local none = Kit.View(view, 12, 0, WIDE, ENTRY)
+  Skin.Icon(none, "Trade", 8, -(ENTRY - 32) / 2, 32)
+  none.why = Middle(none, 48, -(ENTRY / 2 - 7), "LEFT")
+  none.how = Middle(none, 48, -(ENTRY / 2 + 8), "LEFT", Kit.IVORY)
+  none.go = Kit.Button(none, LINE - 4 - GO, -(ENTRY - 26) / 2, GO, "", function() Window.Open(none.page) end, true, 26)
+  return none
+end
+
+local function RefreshNone(core, problem)
+  local none, owner = list.none, core and UH.Owner.List()[1]
+  none.page = owner and "businesses" or "prices"
+  none.why:SetText(L(core and (owner and "NO_OWN_DEAL" or "NO_BUSINESS") or problem or "LOADING"))
+  none.how:SetText(core and L(owner and "HOW_TO_OFFER" or "HOW_TO_BUY") or "")
+  for _, text in ipairs({ none.why, none.how }) do Kit.Fit(text, LINE - 4 - GO - 16 - 48) end
+  Kit.Label(none.go, L(owner and "SEE_BUSINESSES" or "SEE_SETTLEMENTS"))
+  Kit.Shown(none.go, core)
+  Kit.Main(none.go, not list.due)
 end
 
 -- The goods to choose from, each with what is carried and its best price, then the heads.
@@ -342,6 +363,8 @@ local function BuildBand()
   return band
 end
 
+local function SeePrices() Window.Open("prices", "prices") end
+
 local function BuildList(view)
   list = Kit.Panel(view, 0, 0, Kit.WIDTH, Kit.HEIGHT, "Trade", L("TRADE"))
   local tabs = 4 * TAB + 3 * 8
@@ -359,12 +382,14 @@ local function BuildList(view)
   BuildDeals(list.views.offer, "offer")
   list.views.haul.lines = Lines(list.views.haul, 0, ENTRY, FillHaul, WriteHaul)
   list.views.own.lines = Lines(list.views.own, 0, ENTRY, FillOwn, WriteOwn)
-  list.info = Kit.Info(list, 12, -Kit.HEIGHT + 8 + Kit.INFO, WIDE, 24, 48)   -- as the lines above
-  -- Without any: what will be here, or how to get a business to offer something.
+  list.none = BuildNone(list.views.own)
+  -- Its icon and text as the lines above; beside it, around the same middle, the way to all prices.
+  list.info = Kit.Info(list, 12, -Kit.HEIGHT + 8 + Kit.INFO, WIDE - ASK - 8, 24, 48)
+  list.ask = Kit.Button(list, Kit.WIDTH - 12 - ASK, -Kit.HEIGHT + 8 + Kit.INFO / 2 + 13, ASK, L("SEE_PRICES"), SeePrices, false, 26)
+  -- Without any: what will be here.
   local y = Kit.Mobile() and -math.floor((HEAD + Kit.HEIGHT - 63) / 2) or -220
   list.empty = Middle(list, Kit.WIDTH / 2, y)
   list.more = Middle(list, Kit.WIDTH / 2, y - 18, "CENTER", Kit.IVORY)
-  list.go = Kit.Button(list, (Kit.WIDTH - 240) / 2, y - 34, 240, L("SEE_SETTLEMENTS"), function() Window.Open("prices") end, true, 34)
 end
 
 -- What is offered, by view: the buyers, the character too, and the sellers by resource, those
@@ -471,6 +496,21 @@ local function RefreshCells(view, kind, lists)
   end
 end
 
+-- What the character publishes, as high as its lines, and under it what the others did with it.
+local function RefreshOwn(core, problem, mission)
+  local items, top = Deals.Slots(), HEAD + (mission and BAND or 0)
+  local shown = list.views.own.lines.Set(items, OWN_ROOM - (mission and BAND or 0))
+  Kit.Shown(list.none, #items == 0)
+  if #items == 0 then
+    RefreshNone(core, problem)
+    shown = ENTRY
+  end
+  list:SetHeight(top + shown + 8)
+  history.Place(top + shown + 8 + 8)
+  history.Refresh()
+  if rewind then history.scroll.Top() end
+end
+
 local function RefreshList()
   local core, problem = UH.Core()
   local mission = Deals.Mission()
@@ -482,11 +522,20 @@ local function RefreshList()
     Kit.Enabled(list.tabs[name], name ~= mode)
     Kit.Shown(list.views[name], name == mode)
   end
+  Kit.Shown(history, mode == "own")
+  Kit.Shown(list.ask, mode ~= "own")   -- there, the one of the second panel
+  if mode == "own" then
+    RefreshOwn(core, problem, mission)
+    rewind = nil
+    Kit.Shown(list.info, false)
+    list.empty:SetText("")
+    list.more:SetText("")
+    return
+  end
+  list:SetHeight(Kit.HEIGHT)
 
   local view, items, note = list.views[mode], nil, nil
-  if mode == "own" then
-    items = Deals.Slots()
-  elseif mode == "haul" then
+  if mode == "haul" then
     items = found.haul
     note = mission and L("WHY_busy") or string.format(L("HAUL_TIME"), UH.Settings.transport.seconds / 60)
     if #items == 0 then note = nil end
@@ -495,26 +544,18 @@ local function RefreshList()
     items = found[mode][resource]
     list.best, list.where = Deals.BestPrice(resource)
     RefreshCells(view, mode, found[mode])
-    -- What every price here is compared with. One unit of Gold is paid the same everywhere.
-    note = list.where and string.format(L("BEST_PRICE"), string.format("%.2f", list.best),
-      resource == "Gold" and L("EVERYWHERE") or (Kit.Place(list.where)))
+    -- What every price here is compared with.
+    note = list.where and string.format(L("BEST_PRICE"), string.format("%.2f", list.best), (Kit.Place(list.where)))
   end
-  local room = (mode == "own" and OWN_ROOM or ROOM) - (mission and BAND or 0) - (view.top or 0)
-  view.lines.Set(items, room)
+  view.lines.Set(items, ROOM - (mission and BAND or 0) - (view.top or 0))
   rewind = nil
   Kit.Shown(list.info, note)
   list.info:SetText(note or "")
+  Kit.Fit(list.info.text, WIDE - ASK - 8 - 48 - 8)
 
-  local none, more = NOTHING[mode], nil
-  if mode == "own" then none, more = "NO_BUSINESS", "HOW_TO_BUY"
-  else
-    more = "NO_DEALS_YET"
-    if count.order + count.offer + count.haul == 0 then none = "NO_DEALS" end
-  end
+  local none = count.order + count.offer + count.haul == 0 and "NO_DEALS" or NOTHING[mode]
   list.empty:SetText(#items == 0 and L(core and none or problem or "LOADING") or "")
-  list.more:SetText(#items == 0 and core and more and L(more) or "")
-  Kit.Shown(list.go, #items == 0 and core and mode == "own")
-  Kit.Main(list.go, not list.due)
+  list.more:SetText(#items == 0 and core and L("NO_DEALS_YET") or "")
 end
 
 -- Returns false when the entry is no longer there.
@@ -548,6 +589,8 @@ Window.Page({
     Measure()
     Window.Card.Measure()
     BuildList(view)
+    history = Window.History(view, Kit.WIDTH, ASK + 4)   -- 8 before the button
+    Kit.Button(history, Kit.WIDTH - 12 - ASK, -5, ASK, L("SEE_PRICES"), SeePrices, false, 26)
     deal = Window.Deal.Build(view, Leave)
     haul = Window.Haul.Build(view, Leave)
     contract = Window.Contract.Build(view, Leave, Choose)
@@ -563,7 +606,7 @@ Window.Page({
   Refresh = function()
     if selected and not RefreshCard() then selected = nil end
     Kit.Shown(list, not selected)
-    if selected then return end
+    if selected then return history:Hide() end
     deal:Hide()
     haul:Hide()
     contract:Hide()

@@ -107,10 +107,18 @@ UH.Settings = {
     carryLimit = 4000,             -- GDD 18
   },
 
+  placeStock = {                   -- GDD 5, 18: what a place holds, by the potential of its zone;
+    poorPercent = 65,              -- at 0; 100 % at licence.potentialPercent. Warfront has the same
+    richPercent = 250,             -- rule for Gold, Wood and Food (its modules/stock.lua)
+    richPotential = 65,            -- richPercent from here upwards
+  },
+
   supplies = {                     -- earned in dungeons, by each player of the group
     trash = 1,                     -- GDD 8, 18: a monster that is not grey
     boss = 20,                     -- GDD 8, 18: the optional and the rare ones too
     finish = 50,                   -- GDD 8, 18: more for the last boss
+    outpost = 50,                  -- GDD 8, 11: an Outpost captured in Warfront
+    stronghold = 100,              -- GDD 8, 11: a Stronghold, Warfront's SETTLEMENT
     carryLimit = 2000,             -- GDD 8, 18
   },
 

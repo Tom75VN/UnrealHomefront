@@ -262,7 +262,7 @@ function Linked.Follow()
   local WF = Core.Warfront()
   local wallet = WF and WF.Economy:Wallet()
   local character = wallet and Core.Store.Character(Linked.Realm(), Linked.Me())
-  if character then Core.Store.Follow(character, wallet, Cloud(WF)) end
+  if character then Core.Store.Follow(character, wallet, Cloud(WF), WF.Economy.CAPS) end
 end
 
 -- Messages ---------------------------------------------------------------------

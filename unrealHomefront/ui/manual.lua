@@ -72,10 +72,11 @@ local function Values()
   local S, core = UH.Settings, UH.Core()
   local M, P, B, T, H = S.money, S.production, S.business, S.settlement, S.hunt
   local R = S.refugees
-  local perGold, player = Money.GoldParts(1)
+  local perGold, player = M.crownsPerGold, Money.GoldBase()
   local crafts = P.privateMaxPerDay / P.privateOutput
   local values = {
     tax = Number(M.taxPercent), capture = Crowns(M.captureBonus), least = Crowns(1),
+    outpostSupplies = Number(S.supplies.outpost), strongholdSupplies = Number(S.supplies.stronghold),
     perGold = Crowns(perGold), goldPlayer = Crowns(player), goldTreasury = Crowns(perGold - player),
     mintLeast = Crowns(M.mintCapMinimum), mintPer = Crowns(M.mintCapPerInhabitant),
     mintSeconds = Number(M.mintSecondsPerGold),
@@ -99,6 +100,8 @@ local function Values()
     ironAmount = Number(S.ironGathering.amount), ironSeconds = Number(S.ironGathering.seconds),
     ironStock = Number(S.ironGathering.stock), ironLimit = Number(S.ironGathering.carryLimit),
     ironRefill = Minutes(S.ironGathering.stock / S.ironGathering.refillPerMinute * 60),
+    poorPlace = Number(S.placeStock.poorPercent), richPlace = Number(S.placeStock.richPercent),
+    richPlacePotential = Number(S.placeStock.richPotential),
     trash = Number(S.supplies.trash), boss = Number(S.supplies.boss), finish = Number(S.supplies.finish),
     suppliesLimit = Number(S.supplies.carryLimit), productLimit = Number(S.products.carryLimit),
     buyMine = Crowns(B.price.mine), buyForge = Crowns(B.price.forge), buyWorkshop = Crowns(B.price.workshop),
@@ -135,7 +138,8 @@ local function Values()
   local rules = core and core.Rules
   if rules then
     values.level, values.gatherSeconds, values.gatherAmount = Number(rules.minLevel), Number(rules.seconds), Number(rules.amount)
-    for resource, limit in pairs(rules.caps) do values["limit" .. resource] = Number(limit) end
+    -- The limits of the Warfront installed, which may be older than Core.
+    for resource, limit in pairs(rules.caps) do values["limit" .. resource] = Number(select(2, core.Get(resource)) or limit) end
     for kind, gain in pairs(rules.gains) do values[kind] = Number(gain.amount) end
     for _, place in pairs(rules.kinds) do
       values["stock" .. place.resource .. "Place"] = Number(place.stock)

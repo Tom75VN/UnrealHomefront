@@ -8,7 +8,12 @@ local SMALL = "GameFontHighlightSmall"
 -- Every settlement of the faction, as cards or with its prices, then one of them with
 -- its state and, on the spot, the sale.
 local ROWS = 8
-local COLUMN   -- of the list of prices
+-- The list of prices: a line of words and the heads, 24 each, then 8 x 44: 400 of 414. When there
+-- are more, 7 x 44, 8 and the buttons of the pages, 30 high: 394.
+local COLUMN, PRICES, PRICED, SEVEN = nil, 48, 44, 7
+-- Leave 80 per price (72 for a crown and 0.00 CR, plus 8) at the narrowest page width.
+local PLACE = 770 - 2 * 16 - 7 * 80 - 8
+local HEADS = -36   -- the middle of the heads
 -- The settlement itself on the left, what it buys on the right, and the width inside its margins.
 local SIDE, GAP = 236, 8
 local RIGHT, BOX, INNER = SIDE + GAP, nil, nil
@@ -42,7 +47,7 @@ local PUBLIC, GAUGE_END = 80, nil
 -- higher, for the finger, and a sale is chosen over the page: 36 + 24 + 7 x 35 = 305, 8, two lines
 -- of words 16 apart, 29 high, 8, then the mission board, of 92 and 8.
 local function Measure()
-  COLUMN = math.floor(93 * Kit.WIDTH / 770)
+  COLUMN = math.floor((Kit.WIDTH - 2 * 16 - PLACE - 8) / #SHOWN)
   BOX = Kit.WIDTH - RIGHT
   INNER = BOX - 24
   if Kit.Mobile() then
@@ -75,12 +80,15 @@ local function PictureOf(id)
   return UH.Textures[id] and id or Kit.FACTIONS[UH.World.settlements[id].faction]
 end
 
--- A figure of a card after its icon, with a shadow since it is written on a picture.
-local function Figure(card, icon, x, color)
-  local picture, text = Skin.Icon(card, icon, x, FIGURES + 12, 24, 24, "OVERLAY"), Middle(card, x + 32, FIGURES, "LEFT", color)
+local function OnPicture(text)
   text:SetShadowOffset(1, -1)
   text:SetShadowColor(0, 0, 0, 1)
-  return text, picture
+  return text
+end
+
+local function Figure(card, icon, x, color)
+  local picture = Skin.Icon(card, icon, x, FIGURES + 12, 24, 24, "OVERLAY")
+  return OnPicture(Middle(card, x + 32, FIGURES, "LEFT", color)), picture
 end
 
 local function BuildCard(view, index)
@@ -104,15 +112,17 @@ local function BuildCard(view, index)
 end
 
 -- Where a column of prices ends: the last one 16 from the edge.
-local function ColumnEnd(column) return Kit.WIDTH - 16 - (#Sale.RESOURCES - column) * COLUMN end
+local function ColumnEnd(column) return Kit.WIDTH - 16 - (#SHOWN - column) * COLUMN end
 
 local function BuildRow(view, index)
-  -- Under the heads: 24 + 8 x 40.
-  local row = Kit.Row(view, index, 12, -24 - (index - 1) * 40, Kit.WIDTH - 24, 40, function(self) Choose(self.id) end)
-  row.name = Middle(row, 40, -20, "LEFT")
-  row.zone = Middle(row, 148, -20, "LEFT", Kit.GREY, SMALL)
+  local row = Kit.Row(view, index, 12, -PRICES - (index - 1) * PRICED, Kit.WIDTH - 24, PRICED, function(self) Choose(self.id) end)
+  local center, middle = 4 + PLACE / 2, -PRICED / 2
+  row.scene = Skin.Icon(row, nil, center - PRICED / 2, 0, PRICED)
+  row.scene:SetVertexColor(0.36, 0.36, 0.36)
+  row.name = OnPicture(Middle(row, center, middle + 7, "CENTER", Kit.HEADING))
+  row.zone = OnPicture(Middle(row, center, middle - 8, "CENTER", Kit.IVORY, SMALL))
   row.prices = {}
-  for column in ipairs(Sale.RESOURCES) do row.prices[column] = Middle(row, ColumnEnd(column) - 12 - Kit.OVER, -20, "RIGHT") end
+  for column in ipairs(SHOWN) do row.prices[column] = Middle(row, ColumnEnd(column) - 12 - Kit.OVER, middle, "RIGHT") end
   return row
 end
 
@@ -122,7 +132,7 @@ local function BuildList(view)
   for index, name in ipairs({ "cards", "prices" }) do
     local view = Kit.View(list, 0, -HEAD, Kit.WIDTH, Kit.HEIGHT - HEAD)
     -- Under the last card of a page, or the last line of prices.
-    list.views[name], list.pages[name] = view, Kit.Pages(view, name == "cards" and -8 - FEWER / 2 * STEP or -24 - ROWS * 40 - 8,
+    list.views[name], list.pages[name] = view, Kit.Pages(view, name == "cards" and -8 - FEWER / 2 * STEP or -PRICES - SEVEN * PRICED - 8,
       function(step) page = page + step end)
     list.choices[name] = Kit.Choice(list, Kit.WIDTH - 12 - 196 - (2 - index) * 204, L(name == "cards" and "TITLE" or "PRICE_LIST"), function()
       mode = name
@@ -131,10 +141,15 @@ local function BuildList(view)
   end
   local prices = list.views.prices
   Middle(prices, 52, -12, "LEFT", Kit.IVORY, SMALL):SetText(L("PRICES"))
-  for index, name in ipairs(Sale.RESOURCES) do
-    Middle(prices, ColumnEnd(index) - Kit.OVER, -12, "RIGHT", Kit.IVORY, SMALL):SetText(Skin.TextIcon(name) .. " " .. L(name))
+  list.heads = {}
+  for index, name in ipairs(SHOWN) do
+    -- Over the middle of a price, about 68 wide, until RefreshPrices knows the widest one.
+    local head = Middle(prices, ColumnEnd(index) - 34, HEADS, "CENTER", Kit.IVORY, SMALL)
+    head:SetText(Skin.TextIcon(name) .. " " .. L(name))
+    Kit.Fit(head, COLUMN - 8)
+    list.heads[index] = head
   end
-  Kit.Line(prices, 12, -23, Kit.WIDTH - 24)
+  Kit.Line(prices, 12, 1 - PRICES, Kit.WIDTH - 24)
   list.cards, list.rows = {}, {}
   for index = 1, ROWS do
     list.cards[index] = BuildCard(list.views.cards, index)
@@ -649,30 +664,43 @@ end
 -- What one unit sells for, as it is written: equal texts are equal prices.
 local function Price(id, resource)
   local state = UH.Market.State(id)
-  return state and string.format("%.2f", Sale.Unit(state, resource))
+  return state and string.format("%.2f", Sale.Unit(state, resource, Money.Day(UH.Network.Now())))
+end
+
+-- The prices end together, so that their digits line up: the head is centered on the longest one.
+local function PlaceHead(column, index)
+  local head = list.heads[column]
+  if head.index == index then return end
+  head:ClearAllPoints()
+  head:SetPoint("CENTER", list.rows[index].prices[column], "CENTER", 0, PRICES + (index - 1) * PRICED + PRICED / 2 + HEADS)
+  head.index = head:IsVisible() and index or nil   -- SetPoint on a hidden frame does not always take
 end
 
 -- The best price of each resource in green, the worst in red, over every page. The same
--- price everywhere, as for Gold, stays white.
+-- price everywhere stays white.
 local function RefreshPrices(places)
-  for column, resource in ipairs(Sale.RESOURCES) do
+  for column, resource in ipairs(SHOWN) do
     local least, most
+    local long, longest = 0, nil
     for _, id in ipairs(places) do
       local price = tonumber(Price(id, resource) or "")
       if price then least, most = math.min(least or price, price), math.max(most or price, price) end
     end
-    for _, row in ipairs(list.rows) do
+    for index, row in ipairs(list.rows) do
       local text = row.id and Price(row.id, resource)
+      if text and string.len(text) > long then long, longest = string.len(text), index end
       local price = text and least < most and tonumber(text)
       row.prices[column]:SetText(text and Crowns(text) or "...")
+      if text then Kit.Fit(row.prices[column], COLUMN - 8) end
       Kit.Color(row.prices[column], price and (price == most and Kit.GREEN or price == least and Kit.RED) or Kit.WHITE)
     end
+    if longest then PlaceHead(column, longest) end
   end
 end
 
 local function RefreshList()
   local places = UH.Market.List()
-  local count = mode == "cards" and #places > ROWS and FEWER or ROWS
+  local count = #places > ROWS and (mode == "cards" and FEWER or SEVEN) or ROWS
   local pages = math.max(1, math.ceil(#places / count))
   page = math.max(1, math.min(page, pages))
   local here = UH.Market.Here()
@@ -691,13 +719,16 @@ local function RefreshList()
       entry.Mark(here == id and "Selected" or "Normal")
       if mode == "cards" then RefreshCard(entry)
       else
-        Kit.Color(entry.zone, here == id and Kit.IVORY or Kit.GREY)   -- grey is not read on the golden light
-        -- A name that reaches the column of the zones takes it below itself.
-        local long = (entry.name:GetStringWidth() or 0) > 104
-        entry.name:ClearAllPoints()
-        entry.name:SetPoint("LEFT", entry, "TOPLEFT", 40, long and -13 or -20)
-        entry.zone:ClearAllPoints()
-        entry.zone:SetPoint("LEFT", entry, "TOPLEFT", long and 40 or 148, long and -28 or -20)
+        local scene = "Round" .. id
+        Skin.Apply(entry.scene, UH.Textures[scene] and scene or "Round" .. Kit.FACTIONS[UH.World.settlements[id].faction])
+        if entry.name.size then
+          Kit.Fit(entry.name, PLACE)
+          Kit.Fit(entry.zone, PLACE)
+        else
+          Kit.Font(entry.name, "GameFontHighlight")
+          if (entry.name:GetStringWidth() or 0) > PLACE then Kit.Font(entry.name, SMALL) end
+          Kit.Color(entry.name, Kit.HEADING)
+        end
       end
     end
   end
@@ -765,10 +796,10 @@ local function RefreshProduction(state, here)
     for resource, amount in pairs(card.aside) do amount:SetText(Whole(state.reserved[kind][resource])) end
     for resource, button in pairs(card.sell) do Kit.Enabled(button, here and UH.Market.Buys(selected, resource)) end
   end
-  local mint, rate = view.mint, UH.Settings.money.crownsPerGold
-  local cap = Money.MintCap(state.population)
-  mint.bar.text:SetText(string.format(L("MINT_TODAY"), Whole((cap - Money.MintRemaining(state, Money.Day(now))) / rate), Whole(cap / rate)))
-  mint.bar.Set(1 - Money.MintRemaining(state, Money.Day(now)) / cap, "BarNormal")
+  local mint, day = view.mint, Money.Day(now)
+  local cap = Money.MintGold(state.population)
+  mint.bar.text:SetText(string.format(L("MINT_TODAY"), Whole(cap - Money.MintRemaining(state, day)), Whole(cap)))
+  mint.bar.Set(1 - Money.MintRemaining(state, day) / cap, "BarNormal")
   local striking = Money.Striking(state, now)
   Kit.Shown(mint.bar, striking == 0)
   Kit.Shown(mint.strike, striking > 0)
@@ -778,12 +809,16 @@ local function RefreshProduction(state, here)
     mint.strike.wait:SetText(string.format(L("TIME_FOR_ALL"), Kit.Clock(striking * UH.Settings.money.mintSecondsPerGold)))
   end
   -- What it still buys, or that the limit of the day stops it and until when.
-  local more, left = math.floor(Money.MintRemaining(state, Money.Day(now)) / rate), math.ceil((86400 - now % 86400) / 60)
+  local more, left = Money.MintRemaining(state, day), math.ceil((86400 - now % 86400) / 60)
   mint.today:SetText(more > 0 and string.format(L("MINT_MORE"), Whole(more))
     or string.format(L("MINT_FULL"), math.floor(left / 60), left % 60))
   Kit.Beside(mint.today, mint.name, GAUGE_END - 48)
-  local _, yours = Money.GoldParts(1)
-  mint.below:SetText(string.format(L("MINT_SPLIT"), Whole(rate), Whole(yours), Whole(rate - yours)))
+  -- At the price of the next Gold.
+  local yours = Money.GoldValue(state, day, 1)
+  local share = UH.Settings.money.goldShare
+  local all = yours * (share.player + share.treasury) / share.player
+  mint.below:SetText(string.format(L("MINT_SPLIT"), string.format("%.2f", all), string.format("%.2f", yours),
+    string.format("%.2f", all - yours)))
   Kit.Enabled(mint.sell.Gold, here and UH.Market.Buys(selected, "Gold"))
 end
 
@@ -997,9 +1032,9 @@ local function RefreshTown()
     local held = UH.Market.Held(selected, resource) or UH.Purse.Get(resource)   -- "-" only while it is not known
     if resource == "Gold" then
       -- The gauge is empty in the morning and full when no more is bought that day.
-      local cap = Money.MintCap(state.population)
-      local gone, rate = cap - Money.MintRemaining(state, Money.Day(UH.Network.Now())), UH.Settings.money.crownsPerGold
-      row.bar.text:SetText(Short(gone / rate) .. " / " .. Short(cap / rate))
+      local cap = Money.MintGold(state.population)
+      local gone = cap - Money.MintRemaining(state, Money.Day(UH.Network.Now()))
+      row.bar.text:SetText(Short(gone) .. " / " .. Short(cap))
       row.bar.Set(gone / cap, "BarNormal")
       row.reserve:SetText(L("TODAY"))
       Kit.Fit(row.reserve)
@@ -1017,7 +1052,7 @@ local function RefreshTown()
         and days < UH.Settings.settlement.fullHappinessDays * UH.Settings.settlement.stableHappinessPercent / 100
       Kit.Color(row.reserve, low and Kit.RED or Kit.WHITE)
     end
-    row.price:SetText(Crowns(string.format("%.2f", Sale.Unit(state, resource))))
+    row.price:SetText(Crowns(string.format("%.2f", Sale.Unit(state, resource, Money.Day(UH.Network.Now())))))
     row.carried:SetText((Kit.Mobile() and L("CARRIED") .. " " or "") .. (held and Whole(held) or "-"))
     Kit.Fit(row.carried)
     -- A business may still buy what the settlement has enough of.

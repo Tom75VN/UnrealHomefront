@@ -1,8 +1,9 @@
 local UH = UnrealHomefront
 local Map = UH.Map
 
--- Without Warfront, the shapes and icons of the map of the zone around the player on the minimap,
--- as Warfront's modules/minimap_areas.lua draws them. Warfront draws its own.
+-- The shapes and icons of the map of the zone around the player on the minimap, as Warfront's
+-- modules/minimap_areas.lua draws them. With Warfront, which draws its own, only the
+-- settlements it leaves out.
 
 -- Yards across the minimap by zoom, Warfront's values. Only the first one was measured.
 local OUTDOOR = { 466.6667, 400, 333.3333, 266.6667, 200, 133.3333 }
@@ -22,7 +23,7 @@ local frame, last, lookedAt
 local settling = 5         -- the first looks: a place set during login does not always hold
 local strips, used, shown = {}, 0, 0
 local towns, sites = {}, {}            -- the icons, used again in each zone
-local zone, ground, areas              -- of the player: map key, size in yards, shapes
+local zone, ground, areas, mine        -- of the player: map key, size in yards, shapes, how many are ours
 local atX, atY, fromX, fromY, goalX, goalY, movedAt
 local laidX, laidY, laidYards, laidSize, laidHeight
 local square, pending = false, false
@@ -138,21 +139,36 @@ local function Lay()
   used, pending = 0, false
   for index = 1, #areas do
     local area = areas[index]
-    PlaceIcon(area)
+    local tint = not area.theirs and area.tint
+    if area.theirs then area.icon:Hide() else PlaceIcon(area) end
     -- One at a time, some milliseconds each, once a session.
-    if area.tint and not area.records and not built then
+    if tint and not area.records and not built then
       Build(area)
       built = true
     end
-    if area.tint and not area.records then
+    if tint and not area.records then
       pending = true
-    elseif area.tint and Near(area) then
-      for number = 1, #area.records do Cut(area.records[number], area.tint) end
+    elseif tint and Near(area) then
+      for number = 1, #area.records do Cut(area.records[number], tint) end
     end
   end
   local drawn = used
   shown = math.max(shown, drawn)
   HideRest(drawn + 1)
+end
+
+-- Marks the places Warfront draws; true when that changed (its campaign, or its places
+-- hidden or shown).
+local function Claim()
+  local warfront, changed = type(Warfront) == "table", false
+  mine = 0
+  for index = 1, #areas do
+    local area = areas[index]
+    local theirs = warfront and (not area.town or Map.OnWarfront(area.id))
+    if theirs ~= area.theirs then area.theirs, changed = theirs, true end
+    if not theirs then mine = mine + 1 end
+  end
+  return changed
 end
 
 local function Enter(core, key)
@@ -178,10 +194,14 @@ local function Enter(core, key)
     end
     area.icon = list[index]
     Map.Picture(area.icon, area)
+    area.icon:Hide() -- shown once placed
   end
+  Claim()
 end
 
 local function Update(now)
+  -- With Warfront, most zones have nothing of ours: one look a second, nothing more.
+  if mine == 0 and lookedAt and now >= lookedAt and now - lookedAt < REFRESH then return end
   local core = UH.Core()
   local key, x, y
   if core then key, x, y = core.Position() end
@@ -191,6 +211,15 @@ local function Update(now)
     return
   end
   if key ~= zone then Enter(core, key) end
+  if mine == 0 then
+    Claim()
+    if mine == 0 then
+      if atX then Clear() end
+      lookedAt = now
+      return
+    end
+    lookedAt = nil
+  end
   if not atX then
     atX, atY, fromX, fromY, goalX, goalY, movedAt = x, y, x, y, x, y, now
   elseif x ~= goalX or y ~= goalY then
@@ -212,7 +241,8 @@ local function Update(now)
   local due = not laidX
   if not lookedAt or now < lookedAt or now - lookedAt >= REFRESH then
     local shape = UH.SquareMinimap()
-    due = due or settling > 0 or shape ~= square
+    local claimed = Claim()
+    due = due or claimed or settling > 0 or shape ~= square
     settling, square, lookedAt = math.max(0, settling - 1), shape, now
   end
   if not due and not pending and yards == laidYards and size == laidSize and height == laidHeight
@@ -226,7 +256,7 @@ end
 
 -- A child of the minimap runs only while the minimap is on screen.
 UH.EverySecond(function()
-  if frame or not Minimap or type(Warfront) == "table" then return end
+  if frame or not Minimap then return end
   frame = CreateFrame("Frame", "HomefrontMinimapAreas", Minimap)
   frame:SetAllPoints(Minimap)
   frame:EnableMouse(false)

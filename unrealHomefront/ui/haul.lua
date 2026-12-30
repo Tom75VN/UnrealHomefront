@@ -242,7 +242,7 @@ local function RefreshPlaces(places, resource, units, to)
         local room = Deals.QuoteLoad(current.owner, id, resource, UH.Settings.transport.maxUnits)
         detail = string.format(L("HAUL_ROOM"), Whole(room and room.quantity or 0))
       else
-        detail = string.format(L("SETTLEMENT_PAYS"), string.format("%.2f", UH.Sale.Unit(UH.Market.State(town), resource)))
+        detail = string.format(L("SETTLEMENT_PAYS"), string.format("%.2f", UH.Sale.Unit(UH.Market.State(town), resource, UH.Money.Day(UH.Network.Now()))))
       end
       row.detail:SetText(detail)
       -- On the golden light grey is not read; why the place chosen takes nothing is said under the list too.

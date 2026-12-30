@@ -295,8 +295,10 @@ local session   -- { character, before = the note at the start, lost, number }
 
 -- cloud: { number, row, synced }, the number of Warfront's last share, the one of
 -- the share its cloud gave back, when it has one, and whether it gave the share
--- of another device.
-function Store.Follow(character, wallet, cloud)
+-- of another device. caps: the limits of the Warfront installed, by its own names.
+-- It cuts what is above them, so they count here, not those of our data: the
+-- two addons may not be of the same day. What does not fit waits.
+function Store.Follow(character, wallet, cloud, caps)
   local number, row = cloud and cloud.number or 0, cloud and cloud.row or 0
   local synced = cloud and cloud.synced
   local note = type(wallet.core) == "table" and wallet.core.id == character.id and wallet.core or nil
@@ -328,7 +330,7 @@ function Store.Follow(character, wallet, cloud)
   session.number = number
   for _, resource in ipairs(RESOURCES) do
     local key = string.lower(resource)
-    local amount = math.max(0, math.min(Store.CAPS[resource],
+    local amount = math.max(0, math.min(caps and caps[key] or Store.CAPS[resource],
       wallet[key] + Target(character, resource, synced) - note[resource]))
     if amount ~= wallet[key] then
       note[resource] = note[resource] + amount - wallet[key]

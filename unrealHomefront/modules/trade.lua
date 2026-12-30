@@ -280,7 +280,7 @@ function Deals.Destinations(resource)
 end
 
 -- What the settlement there would count for a quantity, in Crowns, or nil: the price an
--- order would have to beat. All settlements pay the same for Gold.
+-- order would have to beat. nil for Gold, which no order asks for and no business takes.
 function Deals.Worth(to, resource, units)
   local settlement = resource ~= "Gold" and UH.Market.State((Trade.Where(to)))
   return settlement and math.floor(Price.Total(settlement, resource, units)) or nil
@@ -485,14 +485,20 @@ local function Sort(list)
   return list
 end
 
--- What the character can publish: { type, place, owner, business } with the
--- resource of a price, or the slot and its number for an order or a transport.
+-- What the character publishes now: { type, place, owner, business, holds } with the resource of a
+-- price, or the slot and its number for an order or a transport. holds: the resource, for all three.
 function Deals.Slots()
-  local list, me = {}, Me()
-  for _, own in ipairs(UH.Owner.List()) do
+  local list, me, now = {}, Me(), UH.Network.Now()
+  for _, own in ipairs(now and UH.Owner.List() or {}) do
     local function entry(type, resource, number)
-      list[#list + 1] = { type = type, place = own.place, owner = me, business = own.kind, resource = resource,
-        slot = number and Trade.SLOTS[number], number = number }
+      local slot = number and Trade.SLOTS[number]
+      local deal = Deals.Get(own.place, me, type .. (slot and own.kind .. slot or resource))
+      local open = deal and (type == "order" and deal.left >= 1 or type == "offer" and deal.price > 0
+        or type == "haul" and Trade.Haul(deal, now) ~= "closed")
+      if open then
+        list[#list + 1] = { type = type, place = own.place, owner = me, business = own.kind, resource = resource,
+          slot = slot, number = number, holds = deal.resource or resource }
+      end
     end
     local licence = UH.Business.IsLicence(own.kind)
     if licence then
@@ -592,7 +598,7 @@ function Deals.BestPrice(resource)
   local best, where, closed, now = 0, nil, 0, UH.Network.Now()
   for _, id in ipairs(UH.Market.List()) do
     local settlement = now and UH.Market.State(id)
-    local unit = settlement and Sale.Unit(settlement, resource) or 0
+    local unit = settlement and Sale.Unit(settlement, resource, Money.Day(now)) or 0
     if settlement and Sale.Refusal(settlement, resource, Money.Day(now)) then closed = math.max(closed, unit)
     elseif unit > best then best, where = unit, id end
   end

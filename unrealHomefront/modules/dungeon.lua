@@ -3,8 +3,8 @@ local L = UH.L
 local S = UH.Settings.supplies
 local D = UH.Dungeons
 
--- Supplies are only earned in dungeons (GDD 8): for each monster, each boss and the
--- last one. Every player of the group earns all of them, each addon counting for its
+-- Supplies are earned in dungeons (GDD 8), for each monster, each boss and the
+-- last one; a capture in Warfront gives some too (modules/capture.lua). Every player of the group earns all of them, each addon counting for its
 -- own player; a grey monster gives none. Saved in the character: dungeons = the last
 -- visits, the latest first, { name, units, at, open = still inside, done = its last
 -- boss killed }.

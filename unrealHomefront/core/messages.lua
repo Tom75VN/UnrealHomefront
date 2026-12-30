@@ -1,9 +1,9 @@
 local UH = UnrealHomefront
 
--- One line: "UH2:<kind>,<fields>", kind being one capital letter. A player at
+-- One line: "UH3:<kind>,<fields>", kind being one capital letter. A player at
 -- another level is ignored: raise it with every change of a line, a rule, a
 -- setting or the world data, since each player computes the economy alone.
-local PREFIX = "UH2"
+local PREFIX = "UH3"
 local CHANNEL = "Homefront"    -- joined and hidden by Core
 -- "UHV1:<version>,<level>,<A or R>" (modules/version.lua): apart, because every level must
 -- understand it. Never change it; a later version may only add fields at the end.

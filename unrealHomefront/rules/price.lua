@@ -2,7 +2,8 @@ local UH = UnrealHomefront
 local S = UH.Settings
 local Round = UH.Round
 
--- Public price of everything the settlement buys, except Gold (rules/money.lua).
+-- Public price of everything the settlement buys. Gold, which is not stocked, follows
+-- the same curve with what was bought that day (rules/money.lua).
 -- settlement.zone holds the potentials of its zone, or nothing for a balanced one.
 -- Quantities sold are whole numbers; stocks may hold a fraction.
 local Price = {}
@@ -42,17 +43,18 @@ function Price.Unit(settlement, resource)
   return Price.Total(settlement, resource, 1)
 end
 
--- Exact value of a quantity, with decimals: each unit is paid at the price left
--- by the previous one, down to the lowest price from the limit onwards.
-function Price.Total(settlement, resource, quantity)
-  local base = Price.Base(settlement, resource)
+-- Exact value of a quantity sold on top of stock, with decimals: each unit is paid at
+-- the price left by the previous one, down to the lowest price from the limit onwards.
+function Price.Curve(base, stock, limit, quantity)
   local top, low = S.price.emptyPercent, S.price.limitPercent
   local drop = top - low
-  local stock = settlement.stock[resource]
-  local limit = Price.Limit(settlement, resource)
   local n = math.min(quantity, math.max(0, math.ceil(limit - stock)))
   local sloped = n * (top * limit - drop * stock) - drop * n * (n - 1) / 2
   return base * sloped / (100 * limit) + base * low * (quantity - n) / 100
+end
+
+function Price.Total(settlement, resource, quantity)
+  return Price.Curve(Price.Base(settlement, resource), settlement.stock[resource], Price.Limit(settlement, resource), quantity)
 end
 
 -- What the settlement can buy now out of quantity, and what it pays before tax.

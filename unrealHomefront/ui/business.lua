@@ -13,12 +13,12 @@ local HEAD, ROW, ROOM = 36, 56, 7 * 56   -- of the list: 36 + 392 = 428; on a ph
 -- Then a workshop or a forge: how it works, 64 high; what it makes, 76; the head of its resources, 36;
 -- the three of them side by side, 108, to 342. The others: a band of 76 for each of their goods, the
 -- head of their zone, 36, and what it does in 62: 232, or 308 for a mine.
--- 8 lower, the history to the bottom: two lines under a workshop, three under a mine, six under the others.
+-- 8 lower, the history to the bottom: two lines under a workshop, three under a mine, six under the others,
+-- with a transport or not: it is told in the band of its goods.
 -- A choice of a quantity, 146 high, takes the place of what is under the stocks.
 local TOP, CRAFT, SALE = 58, 64, 292
 local DROP = 176   -- the button that gives a business up, in the head of its history
 local PRODUCT, CELL, PLACE = 76, 108, 62
-local SENT = 36          -- a transport of the business, under it
 local LEFT, TEXT, RIGHT = 16, 52, nil   -- where the icons and the texts start, and the values end
 -- Where the first picture of a recipe starts, before buying and in a business; the middle of the first
 -- and of the second line of the banner.
@@ -46,8 +46,9 @@ local GOODS = {          -- what each one holds, and what is done with it by han
 local RANKS = { late = 2, full = 3, empty = 3, active = 4 }   -- 1: here
 local COLORS = { late = Kit.RED, full = Kit.ORANGE, empty = Kit.ORANGE, active = Kit.GREEN }
 
+local REFUSED = { stocked = "SALE_STOCKED", poor = "SALE_POOR" }   -- why the settlement buys nothing
+
 local none, list, detail, owned, offered, chooser, history, form
-local sent = {}    -- the lines of the transports of the business chosen
 local entries = {}   -- { place, kind, here }, with business, state and status when owned
 local order, around   -- the place of each one, kept while the page is open; what was here then
 local selected   -- { place, kind }; asked: opened on it, whether it is in the list or not
@@ -405,30 +406,106 @@ local function BuildProduct(view, y)
   Skin.Icon(row, "ProductLight", 2, 0, DETAIL - 4, PRODUCT - 1, "BACKGROUND"):SetVertexColor(1, 1, 1, 0.45)
   Kit.Line(row, 12, 1 - PRODUCT, DETAIL - 24)
   -- A picture of 40 and its name, its gauge, then its buttons, each 8 from the lines between them.
+  -- Under the name and the gauge, 8 from both edges, what is to know about the stock (row.about) or,
+  -- with a transport, its two lines (row.sent): what is above then moves up, in the same height.
   local side = math.floor(188 * DETAIL / 502)
   local first, last = math.floor(170 * DETAIL / 502), RIGHT - side - 8
   row.icon = Skin.Icon(row, nil, LEFT, middle + 20, 40)
-  row.name, row.room = Middle(row, 64, middle + 9, "LEFT", Kit.WHITE, "GameFontNormalLarge"), first - 64 - 4
-  local made = Middle(row, 64, middle - 11, "LEFT", Kit.IVORY, "GameFontHighlightSmall")
-  for _, x in ipairs({ first, last }) do Skin.Icon(row, "ResourceDivider", x, -14, 1, PRODUCT - 28) end
+  row.name, row.room = Middle(row, 64, 0, "LEFT", Kit.WHITE, "GameFontNormalLarge"), first - 64 - 4
+  local note = Middle(row, 64, middle - 22, "LEFT", Kit.IVORY)
+  row.about, note.room = note, last - 8 - 64
+  local divider = Skin.Icon(row, "ResourceDivider", first, -12, 1, PRODUCT / 2 - 6)
+  Skin.Icon(row, "ResourceDivider", last, -14, 1, PRODUCT - 28)
   local wide = last - first - 16
-  row.bar = Kit.Bar(row, first + 8, middle - 6, wide, 12)
-  row.stock, row.space = Middle(row, first + 8 + wide / 2, middle + 10, "CENTER", Kit.WHITE, "GameFontNormalLarge"), wide
+  row.bar = Kit.Bar(row, first + 8, middle + 6, wide, 12)
+  row.stock, row.space = Middle(row, first + 8 + wide / 2, 0, "CENTER", Kit.WHITE, "GameFontNormalLarge"), wide
+  -- Down it with a transport: 8, the stock in 16, 3, the gauge of 12, 6, a cart of 24 beside two lines
+  -- 14 apart, 7: 76. On a phone 9, 18, 3, 12, 10, 24 for lines 16 apart, 12: 88.
+  local mobile = Kit.Mobile()
+  local cart = mobile and -52 or -45
+  local sent = Kit.View(row, 0, 0, last - 8, PRODUCT)
+  row.sent, sent.room = sent, last - 8 - TEXT
+  Skin.Icon(sent, "Transport", LEFT, cart, 24)
+  local one, two = cart - 12 + (mobile and 8 or 7), cart - 12 - (mobile and 8 or 7)
+  sent.where = Middle(sent, TEXT, one, "LEFT", Kit.WHITE)
+  sent.reward = Middle(sent, last - 8 - Kit.OVER, one, "RIGHT")
+  sent.status = Middle(sent, TEXT, two, "LEFT", Kit.IVORY, "GameFontHighlightSmall")
+  sent.left = Middle(sent, last - 8, two, "RIGHT", Kit.IVORY, "GameFontHighlightSmall")
+  function row.Place(hauled)
+    Kit.Shown(sent, hauled)
+    local stock = hauled and (mobile and -18 or -16) or middle + 18
+    local size, name = hauled and 36 or 40, hauled and stock - 7 or middle + 10
+    local top = hauled and name + 18 or middle + 20
+    row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", LEFT, top)
+    row.icon:SetWidth(size)
+    row.icon:SetHeight(size)
+    row.name:SetPoint("LEFT", row, "TOPLEFT", 64, name)
+    row.stock:SetPoint("CENTER", row, "TOPLEFT", first + 8 + wide / 2, stock)
+    row.bar:SetPoint("TOPLEFT", row, "TOPLEFT", first + 8, hauled and stock - 12 or middle + 6)
+    divider:SetPoint("TOPLEFT", row, "TOPLEFT", first, hauled and -8 or -12)
+  end
+  row.Place(false)
   -- Two lines of buttons, 8 apart, once grown on a phone too.
   local up, down, half = middle + 30, middle - 4, (side - 8) / 2
   -- The two under it are alike, unless a language needs more for the first; the other keeps 80.
-  made:SetText(L("SELL_ORDER"))
-  Kit.Font(made, "GameFontHighlight")
-  half = math.min(side - 88, math.max(half, math.ceil((made:GetStringWidth() or 0) + 16)))
-  Kit.Font(made, "GameFontHighlightSmall")
-  Kit.Color(made, Kit.IVORY)
-  made:SetText(L("MADE_HERE"))
-  Kit.Fit(made, row.room)
+  note:SetText(L("SELL_ORDER"))
+  half = math.min(side - 88, math.max(half, math.ceil((note:GetStringWidth() or 0) + 16)))
   if Kit.Mobile() then up, down = middle + 33, middle - 7 end
   row.button = Kit.Button(row, RIGHT - side, up, side, "", function() Start(row.resource, row.action) end, false, 26)
   row.offer = Kit.Button(row, RIGHT - side, down, half, L("SELL_ORDER"), function() OfferTo(row.resource) end, false, 26)
   row.haul = Kit.Button(row, RIGHT - side + half + 8, down, side - half - 8, L("TRANSPORT"), function() Publish(row.resource, "haul") end, false, 26)
   return row
+end
+
+-- Written on one line of room: the first of these texts that fits, else the last one.
+local function WriteFirst(text, room, ...)
+  for index = 1, select("#", ...) do
+    text:SetText((select(index, ...)))
+    Kit.Fit(text, room)
+    if (text:GetStringWidth() or 0) <= room then return end
+  end
+end
+
+-- Under the stock of what it makes: its transports, waiting or on the way, else where it comes from;
+-- and why its button is grey. reason: that of a sale refused here.
+local function WriteNote(row, own, free, reason)
+  local now, haul, count, units, reward = UH.Network.Now(), nil, 0, 0, 0
+  for _, slot in ipairs(UH.Trade.SLOTS) do
+    local one = UH.Deals.Get(own.place, own.business.author, "haul" .. own.kind .. slot)
+    if one and one.resource == row.resource and UH.Trade.Haul(one, now) ~= "closed" then
+      haul, count, units, reward = one, count + 1, units + one.units, reward + one.reward
+    end
+  end
+  local refused, sent = REFUSED[reason or ""], row.sent
+  row.Place(haul ~= nil)
+  row.about:SetText(haul and "" or L(refused or "MADE_HERE"))
+  Kit.Color(row.about, refused and Kit.ORANGE or Kit.IVORY)
+  Kit.Fit(row.about)
+  if not haul then return end
+  sent.reward:SetText(string.format(L("CROWNS_HELD"), Whole(reward)))
+  local room = sent.room - 6 - (sent.reward:GetStringWidth() or 0)
+  local _, business = UH.Trade.Where(haul.to)
+  local where = string.format(L("HAUL_TO"), Whole(units), Kit.Destination(haul.to))
+  if count > 1 then where = string.format(L("HAUL_MANY"), count) end
+  Kit.Font(sent.where, "GameFontHighlight")
+  -- Too long: written smaller, then without the settlement of a business of the character.
+  WriteFirst(sent.where, room, where)
+  if (sent.where:GetStringWidth() or 0) > room then
+    Kit.Font(sent.where, "GameFontHighlightSmall")
+    WriteFirst(sent.where, room, where, business and count == 1 and string.format(L("HAUL_TO"), Whole(units), L(business)) or where)
+  end
+  Kit.Color(sent.where, Kit.WHITE)
+  -- Nothing can be sold: why, in the place of what is left and of who carries it.
+  sent.left:SetText(refused and "" or string.format(L("STOCK_LEFT"), Whole(free)))
+  Kit.Color(sent.left, free < 1 and Kit.ORANGE or Kit.IVORY)
+  room = sent.room - (refused and 0 or 6 + (sent.left:GetStringWidth() or 0))
+  local carried = count == 1 and UH.Trade.Haul(haul, now) == "carried"
+  if refused then WriteFirst(sent.status, room, L(refused))
+  elseif carried then
+    local left = " - " .. string.format(L("MINUTES"), math.max(0, math.ceil((haul.deadline - now) / 60)))
+    WriteFirst(sent.status, room, string.format(L("HAUL_BY"), haul.carrier) .. left, haul.carrier .. left)
+  else WriteFirst(sent.status, room, count > 1 and string.format(L("HAUL_UNITS"), Whole(units)) or L("HAUL_WAITING")) end
+  Kit.Color(sent.status, refused and Kit.ORANGE or carried and Kit.GOLD or Kit.IVORY)
 end
 
 -- One of the three resources it works with, wide: its picture beside its name and its stock, then its
@@ -723,74 +800,11 @@ local function RefreshState(own, status)
   return from + (detail.days:GetStringWidth() or 0)
 end
 
-local function SentLine(index)
-  local line = sent[index]
-  if line then return line end
-  local wide = DETAIL - 24
-  local function Touched() line.open() end
-  line = Kit.Row(owned, index, 12, 0, wide, SENT, Touched)
-  line.icon = Skin.Icon(line, nil, 4, -(SENT - 24) / 2, 24)
-  line.name = Middle(line, 40, -(SENT / 2 - 7), "LEFT")
-  line.status = Middle(line, 40, -(SENT / 2 + 8), "LEFT", nil, "GameFontHighlightSmall")
-  Kit.Button(line, wide - 84, -(SENT - 26) / 2, 80, L("VIEW"), Touched, false, 26)
-  line.room = wide - 84 - 8 - 40
-  sent[index] = line
-  return line
-end
-
-local function WriteSent(line, own, one)
-  local haul = one.haul
-  local carried = UH.Trade.Haul(haul, UH.Network.Now()) == "carried"
-  Skin.Apply(line.icon, haul.resource)
-  line.name:SetText(string.format(L("HAUL_AT"), Whole(haul.units) .. " " .. L(haul.resource),
-    Kit.Destination(haul.to), Whole(haul.reward)))
-  line.status:SetText(carried and string.format(L("HAUL_BY"), haul.carrier) .. " - " ..
-    string.format(L("HAUL_LEFT"), math.max(0, math.ceil((haul.deadline - UH.Network.Now()) / 60))) or L("HAUL_WAITING"))
-  Kit.Color(line.status, carried and Kit.GOLD or Kit.IVORY)
-  local item = { type = "haul", place = own.place, owner = own.business.author, business = own.kind,
-    slot = one.slot, number = one.number, resource = haul.resource }
-  line.open = function() OpenCard(item) end
-end
-
--- The transports of this business alone, waiting or on the way, down from y. Returns where they
--- end: y without any. own: nil hides them.
-local function RefreshSent(own, y)
-  local found = {}
-  for number, slot in ipairs(own and UH.Trade.SLOTS or {}) do
-    local haul = UH.Deals.Get(own.place, own.business.author, "haul" .. own.kind .. slot)
-    if haul and UH.Trade.Haul(haul, UH.Network.Now()) ~= "closed" then
-      found[#found + 1] = { haul = haul, number = number, slot = slot }
-    end
-  end
-  -- The head of the history stays under them: when they do not all fit, the last line counts them.
-  local shown = math.min(#found, math.max(1, math.floor((Kit.HEIGHT - 8 - HEAD - 4 - y) / SENT)))
-  for index = 1, math.max(shown, #sent) do
-    local line = index <= shown and SentLine(index) or sent[index]
-    Kit.Shown(line, index <= shown)
-    if index <= shown then
-      line:ClearAllPoints()
-      line:SetPoint("TOPLEFT", owned, "TOPLEFT", 12, -(y + (index - 1) * SENT))
-      if index == shown and #found > shown then
-        Skin.Apply(line.icon, "Transport")
-        line.name:SetText(string.format(L("HAUL_MANY"), #found))
-        line.status:SetText("")
-        line.open = function() Window.Open("trade", { view = "own" }) end
-      else
-        WriteSent(line, own, found[index])
-      end
-      Kit.Fit(line.name, line.room)
-      Kit.Fit(line.status, line.room)
-    end
-  end
-  return shown > 0 and y + shown * SENT + 4 or y
-end
-
 local function RefreshOwned(own, status)
   Kit.About(own.place .. own.kind)
   local asked = leaving == Key(own.place, own.kind)
   Kit.Shown(owned.leave, asked)
   if asked then
-    RefreshSent(nil, 0)
     return RefreshLeave(own)
   end
   local here, late, licence = UH.Owner.IsHere(own.place, own.kind), own.state == "late", Business.IsLicence(own.kind)
@@ -824,14 +838,22 @@ local function RefreshOwned(own, status)
         Kit.Shown(row.bar, not covered)
         Kit.Shown(row.button, not covered)
       end
-      local on
-      if here then
-        local amount = row.action == "DEPOSIT" and (UH.Purse.Get(row.resource) or 0) or stock
-        on = amount >= 1 and (row.action ~= "SELL" or UH.Market.Buys(own.place, row.resource, true))
-      else
+      local on, quote, reason
+      -- What is set aside for a transport is not there to be sold or taken.
+      local free = row.about and UH.Trade.Free(UH.Network.State(own.place), own.business.author, row.resource, stock)
+      if not here then
         on = row.action == "DEPOSIT"   -- its order
+      elseif row.action == "DEPOSIT" then
+        on = (UH.Purse.Get(row.resource) or 0) >= 1
+      else
+        on = free >= 1
+        if on and row.action == "SELL" then
+          quote, reason = UH.Market.Quote(own.place, row.resource, UH.Settings.ledger.maxUnits, true)
+          on = quote ~= nil
+        end
       end
       Kit.Enabled(row.button, on)
+      if row.about then WriteNote(row, own, free, reason) end
       row.on = on
       -- Full and far away, a player can carry it.
       if not main and row.resource == blocked then main = on and row.button or licence and row.haul or nil end
@@ -855,7 +877,6 @@ local function RefreshOwned(own, status)
   if licence then RefreshZone(own, here, status, why, covered) end
   -- The choice of a quantity takes the place of the history.
   local bottom = licence and TOP + #GOODS[own.kind] * PRODUCT + HEAD + PLACE or TOP + CRAFT + PRODUCT + HEAD + CELL
-  bottom = RefreshSent(not covered and own or nil, bottom)
   detail:SetHeight(covered and Kit.HEIGHT or bottom)
   Kit.Shown(history, not covered)
   if not covered then

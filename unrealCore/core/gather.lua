@@ -10,6 +10,10 @@ local Solo, Store = Core.solo, Core.Store
 -- - with those who have Warfront, by its own lines. Core says it is gathering
 --   (P), follows the stock Warfront announces (X), and tells a newcomer what is
 --   left (X with an age, a hint Warfront never prefers to its own count).
+--
+-- What a place holds depends on its zone (Core.Sites). Both kinds of lines carry its
+-- stock on one scale, that of an average zone, which every version reads: 0 to 320 for
+-- a mine that holds 500 (Warfront's decision UW-0047).
 local Gather = {}
 Core.Gather = Gather
 
@@ -35,8 +39,24 @@ local refusal
 local gained, untold             -- the last gain not shown yet: resource, amount
 local session, sequence = nil, 0
 
+-- resource, stock when full, refill a minute, and scale: the full stock in the lines.
+local infos = {}
 local function Info(id)
-  return KINDS[Solo.SiteKind(id)]
+  local kind = KINDS[Solo.SiteKind(id)]
+  if kind and not infos[id] then
+    local stock = Core.Sites[id].stock
+    infos[id] = { resource = kind.resource, stock = stock, refill = kind.refill * stock / kind.stock, scale = kind.stock }
+  end
+  return kind and infos[id]
+end
+
+-- Rounded up on the way out: what is not empty never reads 0.
+local function ToLine(level, info)
+  return math.ceil(math.floor(level) * info.scale / info.stock)
+end
+
+local function FromLine(units, info)
+  return math.floor(units * info.stock / info.scale)
 end
 
 local function Crew(id)
@@ -58,6 +78,7 @@ local function Current(id)
   end
   local elapsed, others = math.max(0, now - site.at), Crew(id)
   site.at = now
+  site.level = math.min(info.stock, site.level)  -- a save from before the zone counted
   if others > 0 then
     site.level = math.max(0, site.level - others * AMOUNT * elapsed / SECONDS)
   elseif not (here and here.id == id) then
@@ -118,9 +139,9 @@ end
 -- Our lines ------------------------------------------------------------------------------
 
 local function SendState(id, now)
-  local site = Current(id)
+  local site, info = Current(id)
   local gathering = here ~= nil and here.id == id
-  if not site or not Core.Send(PREFIX, "G," .. id .. "," .. math.floor(site.level) .. "," .. (gathering and 1 or 0)) then return end
+  if not site or not Core.Send(PREFIX, "G," .. id .. "," .. ToLine(site.level, info) .. "," .. (gathering and 1 or 0)) then return end
   if gathering or told[id] then SendPresence(id, gathering and "I" or "O", now) end
   told[id] = gathering or nil
   answer[id] = nil
@@ -140,11 +161,11 @@ local function SendLines(now)
   for id, at in pairs(reply) do
     if now >= at then
       reply[id] = nil
-      local site = Current(id)
+      local site, info = Current(id)
       local gathering = here ~= nil and here.id == id
       if gathering then SendPresence(id, "I", now) end
       if site then
-        SendWarfront("X", table.concat({ id, epochs[id] or 0, 0, math.floor(site.level), Crew(id) + (gathering and 1 or 0), 1,
+        SendWarfront("X", table.concat({ id, epochs[id] or 0, 0, ToLine(site.level, info), Crew(id) + (gathering and 1 or 0), 1,
           Solo.Faction() or "H", gathering and "I" or "O" }, ","), now)
       end
       return
@@ -265,7 +286,8 @@ Core.Listen(PREFIX, function(body, sender, now)
   local _, _, id, level, gathering = string.find(body, "^G,([^,]+),(%d%d?%d?),([01])$")
   local info = id and Info(id)
   level = tonumber(level)
-  if not info or level > info.stock then return end
+  if not info or level > info.scale then return end
+  level = FromLine(level, info)
   cores[sender], heard[sender] = now, nil
   Note(id, sender, gathering == "1", now)
   local site = Current(id)
@@ -322,7 +344,8 @@ function Gather.OnWarfront(body, sender, now)
     local _, _, id, epoch, stock, crew, age, status = string.find(fields, "^([^,]+),(%d+),%d+,(%d+),(%d+),(%d+),[AH],([INO])$")
     local info = id and Info(id)
     stock, epoch, age = tonumber(stock), tonumber(epoch), tonumber(age)
-    if not info or #tostring(stock) > 3 or stock > info.stock or epoch > 999999 then return end
+    if not info or #tostring(stock) > 3 or stock > info.scale or epoch > 999999 then return end
+    stock = FromLine(stock, info)
     reply[id], epochs[id] = nil, epoch
     if age == 0 then
       Hear(sender, tag, version, now)

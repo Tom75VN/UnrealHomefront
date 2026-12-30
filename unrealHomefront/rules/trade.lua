@@ -107,8 +107,7 @@ end
 function Trade.MaxPrice(zone, resource)
   local base
   if resource == "Gold" then
-    local share = S.money.goldShare
-    base = S.money.crownsPerGold * share.player / (share.player + share.treasury)
+    base = UH.Money.GoldBase()
   else
     base = UH.Price.Base({ zone = zone }, resource)
   end
@@ -419,6 +418,7 @@ function apply.V(state, line)
   local tag = "order" .. line.business .. line.slot
   local published = Trade.Deal(state, line.owner, tag)
   if not agreed(published, line) then return end
+  line.counted = true
   account(state, line.owner, 0, line.total)
   taxed(state, line.total)
   -- A slot given to another resource since is not touched.
@@ -435,6 +435,7 @@ end
 
 function apply.M(state, line)
   if not agreed(Trade.Deal(state, line.owner, "offer" .. line.resource), line) then return end
+  line.counted = true
   account(state, line.owner, line.total, 0)
   taxed(state, line.total)
   move(alive(state, line.owner, SOURCE[line.resource], line.stamp), line.resource, -line.units)
@@ -463,6 +464,7 @@ function apply.A(state, line)
   local status = Trade.Haul(haul, line.stamp)
   if status ~= "open" and status ~= "late" then return end
   if Trade.Barred(haul, line.author) then return end
+  line.counted = true
   haul = deal(state, line.owner, tag)
   if haul.carrier ~= "" then haul.barred = UH.Ledger.Hash(haul.carrier) end
   haul.carrier, haul.deadline = line.author, line.stamp + S.transport.seconds
@@ -480,6 +482,7 @@ end
 function apply.E(state, line)
   local haul, tag = about(state, line)
   if not haul or haul.units < 1 or line.units > haul.units then return end
+  line.counted = true
   haul = deal(state, line.owner, tag)
   haul.done = 1
   account(state, line.owner, line.total, haul.reward)
@@ -524,7 +527,10 @@ function apply.C(state, line)
   state.gifts = state.gifts + line.total
 end
 
+-- line.counted: whether a V, M, A or E had its effect the last time its place was computed. Only
+-- the notices read it (ui/told.lua): no result, message or save depends on it.
 function Trade.Apply(state, line)
+  line.counted = nil
   apply[line.kind](state, line)
 end
 

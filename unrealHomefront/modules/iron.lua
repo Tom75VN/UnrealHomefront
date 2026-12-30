@@ -31,6 +31,20 @@ local function Others(id)
   return count
 end
 
+-- What the mine holds when full, by the potential of its zone.
+local fulls = {}
+local function Full(id)
+  if fulls[id] then return fulls[id] end
+  local core, potential = UH.Core(), UH.Settings.business.licence.potentialPercent
+  local site = core and core.Sites[id]
+  for _, zone in pairs(UH.World.zones) do
+    if site and zone.map == site.map then potential = zone.Iron end
+  end
+  local full = Mine.Full(potential)
+  if core then fulls[id] = full end
+  return full
+end
+
 -- The mine brought to now, or nil when the save is not ready.
 local function Current(id)
   local saved = UH.Saved()
@@ -39,10 +53,10 @@ local function Current(id)
   local mine = saved.mines[id]
   if type(mine) ~= "table" or type(mine.level) ~= "number" or type(mine.at) ~= "number"
       or mine.level ~= mine.level then
-    mine = Mine.New(now)
+    mine = Mine.New(now, Full(id))
     saved.mines[id] = mine
   end
-  Mine.Advance(mine, now, Others(id), here ~= nil and here.id == id)
+  Mine.Advance(mine, now, Others(id), here ~= nil and here.id == id, Full(id))
   return mine
 end
 
@@ -90,7 +104,7 @@ local function Follow(now)
       if now - at > ARRIVE_SECONDS and not UH.Core().Present(id, name) then list[name] = nil end
     end
     if list and not next(list) then gatherers[id] = nil end
-    if mine.level >= S.stock and not gatherers[id] and not (here and here.id == id) then
+    if mine.level >= Full(id) and not gatherers[id] and not (here and here.id == id) then
       UH.Saved().mines[id] = nil
     end
   end
@@ -129,7 +143,7 @@ UH.EverySecond(Iron.Tick)
 UH.OnMessage("M", function(fields, sender, now)
   local _, _, id, level, gathering = string.find(fields, "^([^,]+),(%d%d?%d?%d?%d?),([01])$")
   level = tonumber(level)
-  if not id or level > S.stock or UH.Core().SiteKind(id) ~= "GOLD_MINE" then return end
+  if not id or UH.Core().SiteKind(id) ~= "GOLD_MINE" or level > Full(id) then return end
   local mine = Current(id)
   if not mine then return end
   if gathering == "1" then
@@ -156,7 +170,7 @@ function Iron.View(id)
   local mine = Current(id)
   if not mine then return nil end
   local mining = here ~= nil and here.id == id
-  return math.floor(mine.level), S.stock, Others(id) + (mining and 1 or 0), mining
+  return math.floor(mine.level), Full(id), Others(id) + (mining and 1 or 0), mining
 end
 
 -- For the map: Iron left and the full stock, without putting an untouched mine
@@ -164,7 +178,7 @@ end
 function Iron.Left(id)
   local saved = UH.Saved()
   if not saved then return nil end
-  if saved.mines[id] == nil then return S.stock, S.stock end
+  if saved.mines[id] == nil then return Full(id), Full(id) end
   local level, stock = Iron.View(id)
   return level, stock
 end
