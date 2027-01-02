@@ -126,6 +126,26 @@ function Network.Places()
   return owned.list
 end
 
+-- "A" or "H" for a player who did something this week or has a business, nil when not known: a
+-- player only acts in the settlements of its faction. Only to show it.
+local factions = {}
+function Network.Faction(name)
+  local current = Current()
+  if not current or not current.ledger then return nil end
+  if factions.sync ~= current or factions.version ~= current.version then
+    factions = { sync = current, version = current.version, list = {} }
+    for id, entry in pairs(current.ledger.places) do
+      local town = World().settlements[id]
+      for _, line in pairs(entry.lines) do
+        local side = line.faction and string.sub(line.faction, 1, 1) or town and town.faction
+        if side then factions.list[line.author] = side end
+      end
+      for _, business in pairs(entry.businesses) do factions.list[business.author] = business.faction end
+    end
+  end
+  return factions.list[name]
+end
+
 -- The character's part of the ledger (rules/cloud.lua): its day and version, then
 -- the old states and actions. nil while loading.
 function Network.Version()

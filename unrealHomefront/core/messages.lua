@@ -5,8 +5,8 @@ local UH = UnrealHomefront
 -- setting or the world data, since each player computes the economy alone.
 local PREFIX = "UH3"
 local CHANNEL = "Homefront"    -- joined and hidden by Core
--- "UHV1:<version>,<level>,<A or R>" (modules/version.lua): apart, because every level must
--- understand it. Never change it; a later version may only add fields at the end.
+-- "UHV1:<version>,<level>,<A or R>,<faction>" (modules/version.lua): apart, because every level
+-- must understand it. Never change it; a later version may only add fields at the end.
 local VERSIONS = "UHV1"
 UH.level = tonumber(string.match(PREFIX, "%d+$"))
 

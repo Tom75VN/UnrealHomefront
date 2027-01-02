@@ -1,6 +1,6 @@
 local UH = UnrealHomefront
 
--- UnrealHomefrontDB = { schema, preferences, updates, webSync, realms = { ["1:NORMAL"] = { characters, mines } } }.
+-- UnrealHomefrontDB = { schema, preferences, updates, webSync, realms = { ["1:NORMAL"] = { characters, mines, factions } } }.
 -- Always changed in place, never prepared for the logout: what is written during
 -- PLAYER_LOGOUT is lost on a /reload.
 local SCHEMA = 1

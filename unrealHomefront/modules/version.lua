@@ -3,6 +3,8 @@ local UH = UnrealHomefront
 -- Tells a player whose addon is outdated, as Warfront does. Each one says its version on
 -- joining the others; those who have a later one answer an older one. A version is only
 -- what someone claims: it needs two players, and only ever shows a warning.
+-- The line also tells the faction, for the players online (modules/online.lua), and comes back
+-- every REMIND seconds: a player with nothing new to tell would otherwise stay silent.
 local Version = {}
 UH.Version = Version
 
@@ -12,6 +14,7 @@ local GAP = 60                           -- between two lines of one player
 local REPLY_DELAY, REPLY_SPREAD = 1, 8   -- an answer waits for those of the others:
 local REPLIES = 2                        -- two are enough, being the proof needed
 local MAX_SENDERS = 32
+local REMIND, REMIND_SPREAD = 1500, 600  -- from our last line, so 30 minutes on average
 
 -- [player] = { version, level, at }: those with a later version, kept in the save, since
 -- the two needed are seldom met in one session.
@@ -19,6 +22,7 @@ local senders, senderCount = {}, 0
 local restored, confirmed, warnedAt = false, false, nil
 local connected, toTell, toldAt = false, false, nil
 local replyAt, repliedAt, replies = nil, nil, 0
+local remindAt
 
 local function Parts(text)
   local _, _, a, b, c = string.find(type(text) == "string" and text or "", "^(%d%d?%d?)%.(%d%d?%d?)%.(%d%d?%d?)$")
@@ -134,13 +138,24 @@ end
 
 -- Messages ----------------------------------------------------------------------------
 
-local function Fields(flag) return UH.version .. "," .. UH.level .. "," .. flag end
+-- flag: "A" asks for the later versions, "R" asks nothing.
+local function Tell(flag, now, done)
+  local side = UH.Core() and UH.Core().Faction()
+  local before = remindAt
+  -- Set first: done may be called at once.
+  remindAt = now + REMIND + math.random() * REMIND_SPREAD
+  if UH.SendVersion(UH.version .. "," .. UH.level .. "," .. flag .. (side and "," .. side or ""), done) then return true end
+  remindAt = before
+  return false
+end
 
 function Version.Hear(body, sender, now)
   if not restored then return end
   local _, _, version, level, flag, rest = string.find(body, "^([%d%.]+),(%d%d?),([AR])(.*)$")
   local order = version and Version.Compare(version, UH.version)
   if not order or rest ~= "" and string.sub(rest, 1, 1) ~= "," then return end
+  local side = string.match(rest .. ",", "^,([AH]),")
+  if side then UH.Online.Told(sender, side) end
   if order > 0 then Note(version, tonumber(level), sender, now) end
   if order >= 0 then
     replies = replies + 1
@@ -159,7 +174,8 @@ UH.EverySecond(function(now)
   if not connected then return end
   toTell = toTell or not before
   if toTell and not (toldAt and now - toldAt < GAP) then
-    if UH.SendVersion(Fields("A"), function(left) if not left then toTell = true end end) then toTell, toldAt = false, now end
+    if Tell("A", now, function(left) if not left then toTell = true end end) then toTell, toldAt = false, now end
   end
-  if replyAt and now >= replyAt and UH.SendVersion(Fields("R")) then replyAt, repliedAt = nil, now end
+  if replyAt and now >= replyAt and Tell("R", now) then replyAt, repliedAt = nil, now end
+  if remindAt and now >= remindAt then Tell("R", now, function(left) if not left then remindAt = now + GAP end end) end
 end)
